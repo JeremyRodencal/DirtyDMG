@@ -8,3 +8,4 @@ edition = "2018"
 
 [dependencies]
 byteorder = "1.4.3"
+no-std-compat = { version = "0.4.1", features = ["compat_macros", "std"] }

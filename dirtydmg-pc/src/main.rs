@@ -155,9 +155,10 @@ fn terrible_input_proc(dmg: &mut Dmg, key:Keycode, pressed:bool){
             Keycode::Num4 => {Some(AudioChannel::Channel4)}
             _ => None
         };
-        if let Some(x) = channel_toggle{
-            dmg.apu.as_ref().borrow_mut().user_set_channel_enable_toggle(x);
-        }
+        // TODO CHANNEL TOGGLE DISABLED.
+        // if let Some(x) = channel_toggle{
+        //     dmg.apu.as_ref().borrow_mut().user_set_channel_enable_toggle(x);
+        // }
     }
 }
 
@@ -205,7 +206,7 @@ fn main() {
     let path = &args[1];
     println!("ROM PATH: {}", path);
 
-    let mut dmg = Dmg::new();
+    let mut dmg = Box::new(Dmg::new());
 
     // Load the rom into the DMG.
     let rom_data = load_file(path);
@@ -286,7 +287,7 @@ fn main() {
         }
         dmg.update();
 
-        if let Some((left, right)) = dmg.apu.as_ref().borrow_mut().get_sample() {
+        if let Some((left, right)) = dmg.apu.get_mut().get_sample() {
             buf.push(left);
             buf.push(right);
             if buf.len() >= 512 {
@@ -296,8 +297,8 @@ fn main() {
         }
 
         // if there is a pending line to draw
-        if dmg.ppu.as_ref().borrow().line_pending {
-            let mut ppu = dmg.ppu.as_ref().borrow_mut();
+        if dmg.ppu.get_mut().line_pending {
+            let mut ppu = dmg.ppu.get_mut();
             let y = ppu.line_y - 1;
             ppu.line_pending = false;
             surface_buffer.draw_line(&ppu.line_buffer, y as i32);
@@ -319,15 +320,15 @@ fn main() {
                             quit = true;
                         },
                         Event::KeyUp {keycode: Some(Keycode::F5), ..} => {
-                            let mut writer = &mut save_state[..];
-                            dmg.serialize(&mut writer);
-                            save_state_to_disk(&state_filepath, &save_state);
+                            // let mut writer = &mut save_state[..];
+                            // dmg.serialize(&mut writer);
+                            // save_state_to_disk(&state_filepath, &save_state);
                         }
                         Event::KeyUp {keycode: Some(Keycode::F8), ..} => {
-                            if let Ok(data) = load_state_from_disk(&state_filepath){
-                                let mut reader = &data[..];
-                                dmg.deserialize(&mut reader);
-                            }
+                            // if let Ok(data) = load_state_from_disk(&state_filepath){
+                            //     let mut reader = &data[..];
+                            //     dmg.deserialize(&mut reader);
+                            // }
                         }
                         Event::KeyUp   { keycode: Some(key), .. } => { 
                             terrible_input_proc(&mut dmg, key, false);

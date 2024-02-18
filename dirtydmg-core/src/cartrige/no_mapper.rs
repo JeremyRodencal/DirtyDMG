@@ -1,5 +1,6 @@
 use super::MapperRW;
 
+#[derive(Clone, Copy)]
 pub struct NoMapper { }
 
 impl MapperRW for NoMapper {
@@ -21,14 +22,14 @@ impl MapperRW for NoMapper {
         // Nothing to do, ROM only.
     }
 
-    /// Serializes mapper state into a writer
-    fn serialize(&self, _writer: &mut dyn std::io::Write) { 
-        // There is no state to serialize when there is no mapper.
-    }
+    // /// Serializes mapper state into a writer
+    // fn serialize(&self, _writer: &mut dyn std::io::Write) { 
+    //     // There is no state to serialize when there is no mapper.
+    // }
 
-    /// Deserailizes mapper state from a reader
-    fn deserialize(&mut self, _reader: &mut dyn std::io::Read) { 
-        // There is no state to deserailize when there is no mapper.
-    }
+    // /// Deserailizes mapper state from a reader
+    // fn deserialize(&mut self, _reader: &mut dyn std::io::Read) { 
+    //     // There is no state to deserailize when there is no mapper.
+    // }
 
 }

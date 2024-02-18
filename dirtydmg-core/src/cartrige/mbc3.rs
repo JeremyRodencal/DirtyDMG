@@ -1,8 +1,9 @@
+use std::prelude::v1::*;
 use byteorder::{ReadBytesExt, WriteBytesExt, LittleEndian};
 
 use super::*;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Mbc3Cart {
     rom_offset: usize,
     ram_offset: usize, 
@@ -133,23 +134,23 @@ impl MapperRW for Mbc3Cart {
         }
     }
 
-    fn serialize(&self, writer: &mut dyn Write) {
-        writer.write_u32::<LittleEndian>(self.rom_offset as u32).unwrap();
-        writer.write_u32::<LittleEndian>(self.ram_offset as u32).unwrap();
-        writer.write_u8(self.ram_enabled as u8).unwrap();
-        writer.write_u8(self.is_ram_mode as u8).unwrap();
-        writer.write_u8(self.rom_bank).unwrap();
-        writer.write_u8(self.ram_bank).unwrap();
-    }
+    // fn serialize(&self, writer: &mut dyn Write) {
+    //     writer.write_u32::<LittleEndian>(self.rom_offset as u32).unwrap();
+    //     writer.write_u32::<LittleEndian>(self.ram_offset as u32).unwrap();
+    //     writer.write_u8(self.ram_enabled as u8).unwrap();
+    //     writer.write_u8(self.is_ram_mode as u8).unwrap();
+    //     writer.write_u8(self.rom_bank).unwrap();
+    //     writer.write_u8(self.ram_bank).unwrap();
+    // }
 
-    fn deserialize(&mut self, reader: &mut dyn Read) {
-        self.rom_offset = reader.read_u32::<LittleEndian>().unwrap() as usize;
-        self.ram_offset = reader.read_u32::<LittleEndian>().unwrap() as usize;
-        self.ram_enabled = reader.read_u8().unwrap() != 0;
-        self.is_ram_mode = reader.read_u8().unwrap() != 0;
-        self.rom_bank = reader.read_u8().unwrap();
-        self.ram_bank = reader.read_u8().unwrap();
-    }
+    // fn deserialize(&mut self, reader: &mut dyn Read) {
+    //     self.rom_offset = reader.read_u32::<LittleEndian>().unwrap() as usize;
+    //     self.ram_offset = reader.read_u32::<LittleEndian>().unwrap() as usize;
+    //     self.ram_enabled = reader.read_u8().unwrap() != 0;
+    //     self.is_ram_mode = reader.read_u8().unwrap() != 0;
+    //     self.rom_bank = reader.read_u8().unwrap();
+    //     self.ram_bank = reader.read_u8().unwrap();
+    // }
 
 }
 
@@ -164,25 +165,25 @@ mod test {
         assert!(false);
     }
 
-    #[test]
-    fn serialize_deserialize_loop(){
-        let mut src = Mbc3Cart::new();
-        src.rom_offset = 0x12345;
-        src.ram_offset = 0x54321;
-        src.ram_enabled = true;
-        src.is_ram_mode = true;
-        src.rom_bank = 0;
-        src.ram_bank = 0;
-        let src = src;
+    // #[test]
+    // fn serialize_deserialize_loop(){
+    //     let mut src = Mbc3Cart::new();
+    //     src.rom_offset = 0x12345;
+    //     src.ram_offset = 0x54321;
+    //     src.ram_enabled = true;
+    //     src.is_ram_mode = true;
+    //     src.rom_bank = 0;
+    //     src.ram_bank = 0;
+    //     let src = src;
 
-        let mut dst = Mbc3Cart::new();
-        let mut buffer = Vec::new();
-        src.serialize(&mut buffer);
-        {
-            let mut reader = &buffer[..];
-            dst.deserialize(&mut reader);
-        }
+    //     let mut dst = Mbc3Cart::new();
+    //     let mut buffer = Vec::new();
+    //     src.serialize(&mut buffer);
+    //     {
+    //         let mut reader = &buffer[..];
+    //         dst.deserialize(&mut reader);
+    //     }
 
-        assert_eq!(src, dst);
-    }
+    //     assert_eq!(src, dst);
+    // }
 }

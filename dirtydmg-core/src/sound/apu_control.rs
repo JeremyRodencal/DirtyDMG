@@ -1,4 +1,5 @@
-use std::io::{Read, Write};
+use std::prelude::v1::*;
+// use std::io::{Read, Write};
 use byteorder::{ReadBytesExt, WriteBytesExt};
 use super::{AudioChannel, AudioOutput};
 
@@ -71,21 +72,21 @@ impl ApuControl {
         }
     }
 
-    pub fn serialize<T>(&self, writer: &mut T)
-        where T: Write + ?Sized
-    {
-        writer.write_u8(self.nr50).unwrap();
-        writer.write_u8(self.nr51).unwrap();
-        writer.write_u8(self.nr52).unwrap();
-    }
+    // pub fn serialize<T>(&self, writer: &mut T)
+    //     where T: Write + ?Sized
+    // {
+    //     writer.write_u8(self.nr50).unwrap();
+    //     writer.write_u8(self.nr51).unwrap();
+    //     writer.write_u8(self.nr52).unwrap();
+    // }
 
-    pub fn deserialize<T>(&mut self, reader: &mut T)
-        where T: Read + ?Sized
-    {
-        self.nr50 = reader.read_u8().unwrap();
-        self.nr51 = reader.read_u8().unwrap();
-        self.nr52 = reader.read_u8().unwrap();
-    }
+    // pub fn deserialize<T>(&mut self, reader: &mut T)
+    //     where T: Read + ?Sized
+    // {
+    //     self.nr50 = reader.read_u8().unwrap();
+    //     self.nr51 = reader.read_u8().unwrap();
+    //     self.nr52 = reader.read_u8().unwrap();
+    // }
 
 }
 
@@ -100,23 +101,23 @@ impl Default for ApuControl {
 mod test {
     use super::*;
 
-    #[test]
-    fn serialize_deserialize_loop()
-    {
-        let mut src = ApuControl::new();
-        src.nr50 = 1;
-        src.nr51 = 2;
-        src.nr52 = 3;
-        let src = src;
+    // #[test]
+    // fn serialize_deserialize_loop()
+    // {
+    //     let mut src = ApuControl::new();
+    //     src.nr50 = 1;
+    //     src.nr51 = 2;
+    //     src.nr52 = 3;
+    //     let src = src;
 
-        let mut dst = ApuControl::new();
-        let mut data_buffer:Vec<u8> = Vec::new();
-        src.serialize(&mut data_buffer);
-        {
-            let mut reader = &data_buffer[..];
-            dst.deserialize(&mut reader);
-        }
+    //     let mut dst = ApuControl::new();
+    //     let mut data_buffer:Vec<u8> = Vec::new();
+    //     src.serialize(&mut data_buffer);
+    //     {
+    //         let mut reader = &data_buffer[..];
+    //         dst.deserialize(&mut reader);
+    //     }
 
-        assert_eq!(src, dst);
-    }
+    //     assert_eq!(src, dst);
+    // }
 }

@@ -1,4 +1,5 @@
-use std::io::{Read, Write};
+use std::prelude::v1::*;
+// use std::io::{Read, Write};
 use byteorder::{ReadBytesExt, WriteBytesExt, LittleEndian};
 use crate::bus::{BusRW};
 use crate::interrupt::InterruptStatus;
@@ -104,27 +105,27 @@ impl LcdStatTracking{
         self.last_active_state = is_active;
     }
 
-    /// # Serialize PPU state into a writer
-    pub fn serialize<T>(& self, writer: &mut T) 
-        where T : Write + ?Sized
-    {
-        writer.write_u8(self.line_compare_active as u8).unwrap();
-        writer.write_u8(self.mode_0_active as u8).unwrap();
-        writer.write_u8(self.mode_1_active as u8).unwrap();
-        writer.write_u8(self.mode_2_active as u8).unwrap();
-        writer.write_u8(self.last_active_state as u8).unwrap();
-    }
+    // /// # Serialize PPU state into a writer
+    // pub fn serialize<T>(& self, writer: &mut T) 
+    //     where T : Write + ?Sized
+    // {
+    //     writer.write_u8(self.line_compare_active as u8).unwrap();
+    //     writer.write_u8(self.mode_0_active as u8).unwrap();
+    //     writer.write_u8(self.mode_1_active as u8).unwrap();
+    //     writer.write_u8(self.mode_2_active as u8).unwrap();
+    //     writer.write_u8(self.last_active_state as u8).unwrap();
+    // }
 
-    /// # Load ppu state from a reader
-    pub fn deserialize<T>(&mut self, reader: &mut T)
-        where T: Read + ?Sized
-    {
-        self.line_compare_active = reader.read_u8().unwrap() != 0;
-        self.mode_0_active = reader.read_u8().unwrap() != 0;
-        self.mode_1_active = reader.read_u8().unwrap() != 0;
-        self.mode_2_active = reader.read_u8().unwrap() != 0;
-        self.last_active_state = reader.read_u8().unwrap() != 0;
-    }
+    // /// # Load ppu state from a reader
+    // pub fn deserialize<T>(&mut self, reader: &mut T)
+    //     where T: Read + ?Sized
+    // {
+    //     self.line_compare_active = reader.read_u8().unwrap() != 0;
+    //     self.mode_0_active = reader.read_u8().unwrap() != 0;
+    //     self.mode_1_active = reader.read_u8().unwrap() != 0;
+    //     self.mode_2_active = reader.read_u8().unwrap() != 0;
+    //     self.last_active_state = reader.read_u8().unwrap() != 0;
+    // }
 
 }
 
@@ -826,147 +827,147 @@ impl PPU {
         }
     }
 
-    /// # Serialize PPU state into a writer
-    pub fn serialize<T>(& self, writer: &mut T) 
-        where T : Write + ?Sized
-    {
-        // Raw tile data stored in the origial gameboy format.
-        writer.write_all(&self.tile_data).unwrap();
-        writer.write_all(&self.tilemaps).unwrap();
-        writer.write_all(&self.sprite_data).unwrap();
-        writer.write_u8(self.lcdc).unwrap();
-        writer.write_u8(self.lcds_read()).unwrap();
-        self.stat_block.serialize(writer);
-        writer.write_u8(self.scroll_y).unwrap();
-        writer.write_u8(self.scroll_x).unwrap();
-        writer.write_u8(self.line_y).unwrap();
-        writer.write_u8(self.line_compare_value).unwrap();
-        writer.write_u8(self.window_y).unwrap();
-        writer.write_u8(self.window_x).unwrap();
-        writer.write_u8(self.bg_palette.raw).unwrap();
-        writer.write_u8(self.obj_palette1.raw).unwrap();
-        writer.write_u8(self.obj_palette2.raw).unwrap();
+    // /// # Serialize PPU state into a writer
+    // pub fn serialize<T>(& self, writer: &mut T) 
+    //     where T : Write + ?Sized
+    // {
+    //     // Raw tile data stored in the origial gameboy format.
+    //     writer.write_all(&self.tile_data).unwrap();
+    //     writer.write_all(&self.tilemaps).unwrap();
+    //     writer.write_all(&self.sprite_data).unwrap();
+    //     writer.write_u8(self.lcdc).unwrap();
+    //     writer.write_u8(self.lcds_read()).unwrap();
+    //     self.stat_block.serialize(writer);
+    //     writer.write_u8(self.scroll_y).unwrap();
+    //     writer.write_u8(self.scroll_x).unwrap();
+    //     writer.write_u8(self.line_y).unwrap();
+    //     writer.write_u8(self.line_compare_value).unwrap();
+    //     writer.write_u8(self.window_y).unwrap();
+    //     writer.write_u8(self.window_x).unwrap();
+    //     writer.write_u8(self.bg_palette.raw).unwrap();
+    //     writer.write_u8(self.obj_palette1.raw).unwrap();
+    //     writer.write_u8(self.obj_palette2.raw).unwrap();
 
-        // // OAM DMA
-        // oam_dma_ticks: u8,
-        writer.write_u8(self.oam_dma_ticks).unwrap();
-        // oam_dma_src: u16,
-        writer.write_u16::<LittleEndian>(self.oam_dma_src).unwrap();
+    //     // // OAM DMA
+    //     // oam_dma_ticks: u8,
+    //     writer.write_u8(self.oam_dma_ticks).unwrap();
+    //     // oam_dma_src: u16,
+    //     writer.write_u16::<LittleEndian>(self.oam_dma_src).unwrap();
 
-        // // Misc State tracking.
-        // tick_counter: u16,
-        writer.write_u16::<LittleEndian>(self.tick_counter).unwrap();
-        // pub line_buffer: ScanlineBuffer,
-        writer.write_all(&self.line_buffer.pixeldata).unwrap();
-        // pub line_pending: bool
-        writer.write_u8(self.line_pending as u8).unwrap();
-    }
+    //     // // Misc State tracking.
+    //     // tick_counter: u16,
+    //     writer.write_u16::<LittleEndian>(self.tick_counter).unwrap();
+    //     // pub line_buffer: ScanlineBuffer,
+    //     writer.write_all(&self.line_buffer.pixeldata).unwrap();
+    //     // pub line_pending: bool
+    //     writer.write_u8(self.line_pending as u8).unwrap();
+    // }
 
-    /// # Load ppu state from a reader
-    pub fn deserialize<T>(&mut self, reader: &mut T)
-        where T: Read + ?Sized
-    {
-        // /// Raw tile data stored in the origial gameboy format.
-        // tile_data: [u8;TILESET_RAM],
-        // /// Nicely broken out pixel verions of the raw tile data.
-        // tiles: [Tile;TILESET_COUNT],
-        reader.read_exact(&mut self.tile_data).unwrap();
-        {
-            let mut address_counter = TILESET_START_ADDRESS;
-            for x in self.tile_data {
-                self.tile_write(x, address_counter);
-                address_counter += 1;
-            }
-        }
+    // /// # Load ppu state from a reader
+    // pub fn deserialize<T>(&mut self, reader: &mut T)
+    //     where T: Read + ?Sized
+    // {
+    //     // /// Raw tile data stored in the origial gameboy format.
+    //     // tile_data: [u8;TILESET_RAM],
+    //     // /// Nicely broken out pixel verions of the raw tile data.
+    //     // tiles: [Tile;TILESET_COUNT],
+    //     reader.read_exact(&mut self.tile_data).unwrap();
+    //     {
+    //         let mut address_counter = TILESET_START_ADDRESS;
+    //         for x in self.tile_data {
+    //             self.tile_write(x, address_counter);
+    //             address_counter += 1;
+    //         }
+    //     }
 
-        // /// tilemap data.
-        // tilemaps: [u8;TILEMAPS_SIZE],
-        reader.read_exact(&mut self.tilemaps).unwrap();
+    //     // /// tilemap data.
+    //     // tilemaps: [u8;TILEMAPS_SIZE],
+    //     reader.read_exact(&mut self.tilemaps).unwrap();
 
-        // /// Decoded sprite object data
-        // sprites: [OamSprite; OAM_SPRITE_COUNT],
-        // /// Raw OAM data.
-        // sprite_data: [u8;OAM_RAM_SIZE],
-        reader.read_exact(&mut self.sprite_data).unwrap();
-        {
-            let mut address_counter = OAM_START_ADDRESS;
-            for x in self.sprite_data {
-                self.sprite_write(x, address_counter);
-                address_counter += 1;
-            }
-        }
+    //     // /// Decoded sprite object data
+    //     // sprites: [OamSprite; OAM_SPRITE_COUNT],
+    //     // /// Raw OAM data.
+    //     // sprite_data: [u8;OAM_RAM_SIZE],
+    //     reader.read_exact(&mut self.sprite_data).unwrap();
+    //     {
+    //         let mut address_counter = OAM_START_ADDRESS;
+    //         for x in self.sprite_data {
+    //             self.sprite_write(x, address_counter);
+    //             address_counter += 1;
+    //         }
+    //     }
 
-        // // LCDC register
-        // lcdc: u8,
-        // lcd_enabled: bool,
-        // window_tiles_high: bool,    //True if window tiles are in the upper bank.
-        // window_enabled: bool,
-        // bg_window_signed_addressing: bool, // True if bg and window tiles are using the signed addressing method
-        // bg_tiles_high: bool,        // True if the window tiles are in the upper bank.
-        // obj_double_sprites: bool,   // True if sprites are 8x16, false if 8x8.
-        // obj_enabled: bool,
-        // bg_window_enable: bool,     // True if the background/window are enabled.
-        self.lcdc_write(
-            reader.read_u8().unwrap()
-        );
+    //     // // LCDC register
+    //     // lcdc: u8,
+    //     // lcd_enabled: bool,
+    //     // window_tiles_high: bool,    //True if window tiles are in the upper bank.
+    //     // window_enabled: bool,
+    //     // bg_window_signed_addressing: bool, // True if bg and window tiles are using the signed addressing method
+    //     // bg_tiles_high: bool,        // True if the window tiles are in the upper bank.
+    //     // obj_double_sprites: bool,   // True if sprites are 8x16, false if 8x8.
+    //     // obj_enabled: bool,
+    //     // bg_window_enable: bool,     // True if the background/window are enabled.
+    //     self.lcdc_write(
+    //         reader.read_u8().unwrap()
+    //     );
         
-        // // LCD status register
-        // lcds: u8,
-        // // interrupt sources
-        // line_compare_is: bool,
-        // mode2_is: bool,
-        // mode1_is: bool,
-        // mode0_is: bool, 
-        // line_compare: bool,
-        // mode: Mode,
-        {
-            let lcds = reader.read_u8().unwrap();
-            self.lcds_unpack_raw(lcds);
-        }
-        self.stat_block.deserialize(reader);
+    //     // // LCD status register
+    //     // lcds: u8,
+    //     // // interrupt sources
+    //     // line_compare_is: bool,
+    //     // mode2_is: bool,
+    //     // mode1_is: bool,
+    //     // mode0_is: bool, 
+    //     // line_compare: bool,
+    //     // mode: Mode,
+    //     {
+    //         let lcds = reader.read_u8().unwrap();
+    //         self.lcds_unpack_raw(lcds);
+    //     }
+    //     self.stat_block.deserialize(reader);
 
-        // // scroll registers
-        // scroll_y: u8,
-        self.scroll_y = reader.read_u8().unwrap();
-        // scroll_x: u8,
-        self.scroll_x = reader.read_u8().unwrap();
-        // pub line_y: u8,
-        self.line_y = reader.read_u8().unwrap();
-        // line_compare_value: u8,
-        self.line_compare_value = reader.read_u8().unwrap();
-        // window_y: u8,
-        self.window_y = reader.read_u8().unwrap();
-        // window_x: u8,
-        self.window_x = reader.read_u8().unwrap();
+    //     // // scroll registers
+    //     // scroll_y: u8,
+    //     self.scroll_y = reader.read_u8().unwrap();
+    //     // scroll_x: u8,
+    //     self.scroll_x = reader.read_u8().unwrap();
+    //     // pub line_y: u8,
+    //     self.line_y = reader.read_u8().unwrap();
+    //     // line_compare_value: u8,
+    //     self.line_compare_value = reader.read_u8().unwrap();
+    //     // window_y: u8,
+    //     self.window_y = reader.read_u8().unwrap();
+    //     // window_x: u8,
+    //     self.window_x = reader.read_u8().unwrap();
 
-        // // Pallet 
-        // bg_palette: Palette,
-        self.bg_palette.update(
-            reader.read_u8().unwrap()
-        );
-        // obj_palette1: Palette,
-        self.obj_palette1.update(
-            reader.read_u8().unwrap()
-        );
-        // obj_palette2: Palette,
-        self.obj_palette2.update(
-            reader.read_u8().unwrap()
-        );
+    //     // // Pallet 
+    //     // bg_palette: Palette,
+    //     self.bg_palette.update(
+    //         reader.read_u8().unwrap()
+    //     );
+    //     // obj_palette1: Palette,
+    //     self.obj_palette1.update(
+    //         reader.read_u8().unwrap()
+    //     );
+    //     // obj_palette2: Palette,
+    //     self.obj_palette2.update(
+    //         reader.read_u8().unwrap()
+    //     );
 
-        // // OAM DMA
-        // oam_dma_ticks: u8,
-        self.oam_dma_ticks = reader.read_u8().unwrap();
-        // oam_dma_src: u16,
-        self.oam_dma_src = reader.read_u16::<LittleEndian>().unwrap();
+    //     // // OAM DMA
+    //     // oam_dma_ticks: u8,
+    //     self.oam_dma_ticks = reader.read_u8().unwrap();
+    //     // oam_dma_src: u16,
+    //     self.oam_dma_src = reader.read_u16::<LittleEndian>().unwrap();
 
-        // // Misc State tracking.
-        // tick_counter: u16,
-        self.tick_counter = reader.read_u16::<LittleEndian>().unwrap();
-        // pub line_buffer: ScanlineBuffer,
-        reader.read_exact(&mut self.line_buffer.pixeldata).unwrap();
-        // pub line_pending: bool
-        self.line_pending = reader.read_u8().unwrap() != 0;
-    }
+    //     // // Misc State tracking.
+    //     // tick_counter: u16,
+    //     self.tick_counter = reader.read_u16::<LittleEndian>().unwrap();
+    //     // pub line_buffer: ScanlineBuffer,
+    //     reader.read_exact(&mut self.line_buffer.pixeldata).unwrap();
+    //     // pub line_pending: bool
+    //     self.line_pending = reader.read_u8().unwrap() != 0;
+    // }
 
 }
 
@@ -1133,10 +1134,10 @@ mod test {
         }
     }
 
-    fn test_pack() -> (PPU, Ram, InterruptStatus){
+    fn test_pack() -> (PPU, Ram<0x10000>, InterruptStatus){
         let ppu = PPU::new();
         let is = InterruptStatus::new();
-        let ram = Ram::new(0x10000, 0);
+        let ram = Ram::<0x10000>::new(0);
         (ppu, ram, is)
     }
 
@@ -1371,7 +1372,7 @@ mod test {
     {
         // Given a PPU with a staged DMA transfer, and some initialized ram
         let mut ppu = PPU::new();
-        let mut ram = Ram::new(1024, 0);
+        let mut ram = Ram::<0x10000>::new(0);
         let mut is = InterruptStatus::new();
         for x in 256..(256+OAM_RAM_SIZE){
             ram.bus_write8(x, x as u8);
@@ -1785,95 +1786,95 @@ mod test {
         assert_eq!(sprites_list[0], 13);
     }
 
-    #[test]
-    fn test_serialize_deserialize_loop()
-    {
-        // // // Setup a ppu to serialize // // //
-        let mut ppu_src = PPU::new();
+    // #[test]
+    // fn test_serialize_deserialize_loop()
+    // {
+    //     // // // Setup a ppu to serialize // // //
+    //     let mut ppu_src = PPU::new();
 
-        // Populate tileset data with something.
-        for (offset, address) in (TILESET_START_ADDRESS..=TILESET_END_ADDRESS).enumerate() {
-            ppu_src.bus_write8(address, offset as u8);
-        }
+    //     // Populate tileset data with something.
+    //     for (offset, address) in (TILESET_START_ADDRESS..=TILESET_END_ADDRESS).enumerate() {
+    //         ppu_src.bus_write8(address, offset as u8);
+    //     }
 
-        // Populate tilemap data with something.
-        for (offset, address) in (TILEMAP_START_ADDRESS..=TILEMAP_END_ADDRESS).enumerate() {
-            ppu_src.bus_write8(address, offset as u8);
-        }
+    //     // Populate tilemap data with something.
+    //     for (offset, address) in (TILEMAP_START_ADDRESS..=TILEMAP_END_ADDRESS).enumerate() {
+    //         ppu_src.bus_write8(address, offset as u8);
+    //     }
 
-        // Write LCDC data
-        ppu_src.lcdc_write(0xAA);
+    //     // Write LCDC data
+    //     ppu_src.lcdc_write(0xAA);
 
-        // Write LCDS data
-        ppu_src.lcds_unpack_raw(0x39);
-        ppu_src.stat_block.mode_0_active = true;
-        ppu_src.stat_block.mode_1_active = false;
-        ppu_src.stat_block.mode_2_active = true;
-        ppu_src.stat_block.line_compare_active = false;
-        ppu_src.stat_block.last_active_state = false;
+    //     // Write LCDS data
+    //     ppu_src.lcds_unpack_raw(0x39);
+    //     ppu_src.stat_block.mode_0_active = true;
+    //     ppu_src.stat_block.mode_1_active = false;
+    //     ppu_src.stat_block.mode_2_active = true;
+    //     ppu_src.stat_block.line_compare_active = false;
+    //     ppu_src.stat_block.last_active_state = false;
 
-        // Palettes
-        ppu_src.bg_palette.update(0x81);
-        ppu_src.obj_palette1.update(0x7E);
-        ppu_src.obj_palette1.update(0x55);
+    //     // Palettes
+    //     ppu_src.bg_palette.update(0x81);
+    //     ppu_src.obj_palette1.update(0x7E);
+    //     ppu_src.obj_palette1.update(0x55);
 
-        // Sprites
-        for (offset, address) in (OAM_START_ADDRESS..=OAM_END_ADDRESS).enumerate() {
-            ppu_src.bus_write8(address, offset as u8);
-        }
+    //     // Sprites
+    //     for (offset, address) in (OAM_START_ADDRESS..=OAM_END_ADDRESS).enumerate() {
+    //         ppu_src.bus_write8(address, offset as u8);
+    //     }
 
-        // scroll registers
-        ppu_src.scroll_y = 23;
-        ppu_src.scroll_x = 185;
-        ppu_src.line_y = 3;
-        ppu_src.line_compare_value = 92;
-        ppu_src.window_y = 193;
-        ppu_src.window_x = 7;
+    //     // scroll registers
+    //     ppu_src.scroll_y = 23;
+    //     ppu_src.scroll_x = 185;
+    //     ppu_src.line_y = 3;
+    //     ppu_src.line_compare_value = 92;
+    //     ppu_src.window_y = 193;
+    //     ppu_src.window_x = 7;
 
-        // OAM DMA
-        ppu_src.oam_dma_ticks = 231;
-        ppu_src.oam_dma_src = 0xABCD;
+    //     // OAM DMA
+    //     ppu_src.oam_dma_ticks = 231;
+    //     ppu_src.oam_dma_src = 0xABCD;
 
-        // Misc State tracking.
-        ppu_src.tick_counter = 0xDEAF;
-        ppu_src.line_pending = true;
+    //     // Misc State tracking.
+    //     ppu_src.tick_counter = 0xDEAF;
+    //     ppu_src.line_pending = true;
         
-        // Populate line buffer
-        for (offset, value) in ppu_src.line_buffer.pixeldata.iter_mut().enumerate()
-        {
-            *value = offset as u8;
-        }
+    //     // Populate line buffer
+    //     for (offset, value) in ppu_src.line_buffer.pixeldata.iter_mut().enumerate()
+    //     {
+    //         *value = offset as u8;
+    //     }
 
-        // // // Serialize and Deserialize // // //
-        let mut ppu_dst = PPU::new();
-        let mut buffer = [0u8; 1024*16];
-        {
-            let mut writer = &mut buffer[..];
-            ppu_src.serialize(&mut writer);
-        }
-        {
-            let mut reader = &buffer[..];
-            ppu_dst.deserialize(&mut reader);
-        }
+    //     // // // Serialize and Deserialize // // //
+    //     let mut ppu_dst = PPU::new();
+    //     let mut buffer = [0u8; 1024*16];
+    //     {
+    //         let mut writer = &mut buffer[..];
+    //         ppu_src.serialize(&mut writer);
+    //     }
+    //     {
+    //         let mut reader = &buffer[..];
+    //         ppu_dst.deserialize(&mut reader);
+    //     }
 
 
-        // // // Check that both PPUs are equal // // // 
-        // assert_eq!(ppu_src.tile_data, ppu_dst.tile_data);
-        // assert_eq!(ppu_src.tiles, ppu_dst.tiles);
+    //     // // // Check that both PPUs are equal // // // 
+    //     // assert_eq!(ppu_src.tile_data, ppu_dst.tile_data);
+    //     // assert_eq!(ppu_src.tiles, ppu_dst.tiles);
 
-        // assert_eq!(ppu_src.tilemaps, ppu_dst.tilemaps);
+    //     // assert_eq!(ppu_src.tilemaps, ppu_dst.tilemaps);
 
-        // assert_eq!(ppu_src.lcdc, ppu_dst.lcdc);
-        // assert_eq!(ppu_src.lcd_enabled, ppu_dst.lcd_enabled);
-        // assert_eq!(ppu_src.window_tiles_high, ppu_dst.window_tiles_high);
-        // assert_eq!(ppu_src.window_enabled, ppu_dst.window_enabled);
-        // assert_eq!(ppu_src.bg_window_signed_addressing, ppu_dst.bg_window_signed_addressing);
-        // assert_eq!(ppu_src.bg_tiles_high, ppu_dst.bg_tiles_high);
-        // assert_eq!(ppu_src.obj_double_sprites, ppu_dst.obj_double_sprites);
-        // assert_eq!(ppu_src.obj_enabled, ppu_dst.obj_enabled);
-        // assert_eq!(ppu_src.bg_window_enable, ppu_dst.bg_window_enable);
+    //     // assert_eq!(ppu_src.lcdc, ppu_dst.lcdc);
+    //     // assert_eq!(ppu_src.lcd_enabled, ppu_dst.lcd_enabled);
+    //     // assert_eq!(ppu_src.window_tiles_high, ppu_dst.window_tiles_high);
+    //     // assert_eq!(ppu_src.window_enabled, ppu_dst.window_enabled);
+    //     // assert_eq!(ppu_src.bg_window_signed_addressing, ppu_dst.bg_window_signed_addressing);
+    //     // assert_eq!(ppu_src.bg_tiles_high, ppu_dst.bg_tiles_high);
+    //     // assert_eq!(ppu_src.obj_double_sprites, ppu_dst.obj_double_sprites);
+    //     // assert_eq!(ppu_src.obj_enabled, ppu_dst.obj_enabled);
+    //     // assert_eq!(ppu_src.bg_window_enable, ppu_dst.bg_window_enable);
 
-        assert_eq!(ppu_src, ppu_dst);
+    //     assert_eq!(ppu_src, ppu_dst);
 
-    }
+    // }
 }

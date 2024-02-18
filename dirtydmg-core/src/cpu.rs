@@ -1,5 +1,6 @@
+use std::prelude::v1::*;
 use byteorder::{WriteBytesExt, ReadBytesExt, ByteOrder, LittleEndian};
-use std::io::{Read, Write};
+// use std::io::{Read, Write};
 use std::convert::{TryFrom};
 use crate::interrupt::InterruptStatus;
 use crate::bus::{BusRW};
@@ -159,35 +160,35 @@ impl Regs {
         }
     }
 
-    pub fn serialize<T>(&self, writer:&mut T)
-        where T: Write + ?Sized
-    {
-        writer.write_u8(self.a).unwrap();
-        writer.write_u8(self.f).unwrap();
-        writer.write_u8(self.b).unwrap();
-        writer.write_u8(self.c).unwrap();
-        writer.write_u8(self.d).unwrap();
-        writer.write_u8(self.e).unwrap();
-        writer.write_u8(self.h).unwrap();
-        writer.write_u8(self.l).unwrap();
-        writer.write_u16::<LittleEndian>(self.sp).unwrap();
-        writer.write_u16::<LittleEndian>(self.pc).unwrap();
-    }
+    // pub fn serialize<T>(&self, writer:&mut T)
+    //     where T: Write + ?Sized
+    // {
+    //     writer.write_u8(self.a).unwrap();
+    //     writer.write_u8(self.f).unwrap();
+    //     writer.write_u8(self.b).unwrap();
+    //     writer.write_u8(self.c).unwrap();
+    //     writer.write_u8(self.d).unwrap();
+    //     writer.write_u8(self.e).unwrap();
+    //     writer.write_u8(self.h).unwrap();
+    //     writer.write_u8(self.l).unwrap();
+    //     writer.write_u16::<LittleEndian>(self.sp).unwrap();
+    //     writer.write_u16::<LittleEndian>(self.pc).unwrap();
+    // }
 
-    pub fn deserialize<T>(&mut self, reader:&mut T)
-        where T: Read + ?Sized
-    {
-        self.a = reader.read_u8().unwrap();
-        self.f = reader.read_u8().unwrap();
-        self.b = reader.read_u8().unwrap();
-        self.c = reader.read_u8().unwrap();
-        self.d = reader.read_u8().unwrap();
-        self.e = reader.read_u8().unwrap();
-        self.h = reader.read_u8().unwrap();
-        self.l = reader.read_u8().unwrap();
-        self.sp = reader.read_u16::<LittleEndian>().unwrap();
-        self.pc = reader.read_u16::<LittleEndian>().unwrap();
-    }
+    // pub fn deserialize<T>(&mut self, reader:&mut T)
+    //     where T: Read + ?Sized
+    // {
+    //     self.a = reader.read_u8().unwrap();
+    //     self.f = reader.read_u8().unwrap();
+    //     self.b = reader.read_u8().unwrap();
+    //     self.c = reader.read_u8().unwrap();
+    //     self.d = reader.read_u8().unwrap();
+    //     self.e = reader.read_u8().unwrap();
+    //     self.h = reader.read_u8().unwrap();
+    //     self.l = reader.read_u8().unwrap();
+    //     self.sp = reader.read_u16::<LittleEndian>().unwrap();
+    //     self.pc = reader.read_u16::<LittleEndian>().unwrap();
+    // }
 
 }
 
@@ -238,27 +239,27 @@ pub struct Cpu {
     mode: CpuMode,
 }
 
-impl Cpu {
-    pub fn serialize<T>(&self, writer:&mut T)
-        where T: Write + ?Sized
-    {
-        self.reg.serialize(writer);
-        writer.write_u32::<LittleEndian>(self.busy_cycles).unwrap();
-        writer.write_u8(self.isr_en as u8).unwrap();
-        writer.write_u8(self.isr_pending as u8).unwrap();
-        writer.write_u8(self.mode.as_u8()).unwrap();
-    }
+// impl Cpu {
+//     pub fn serialize<T>(&self, writer:&mut T)
+//         where T: Write + ?Sized
+//     {
+//         self.reg.serialize(writer);
+//         writer.write_u32::<LittleEndian>(self.busy_cycles).unwrap();
+//         writer.write_u8(self.isr_en as u8).unwrap();
+//         writer.write_u8(self.isr_pending as u8).unwrap();
+//         writer.write_u8(self.mode.as_u8()).unwrap();
+//     }
     
-    pub fn deserialize<T>(&mut self, reader: &mut T)
-        where T: Read + ?Sized
-    {
-        self.reg.deserialize(reader);
-        self.busy_cycles = reader.read_u32::<LittleEndian>().unwrap();
-        self.isr_en = reader.read_u8().unwrap() != 0;
-        self.isr_pending = reader.read_u8().unwrap() != 0;
-        self.mode = CpuMode::try_from(reader.read_u8().unwrap()).unwrap();
-    }
-}
+//     pub fn deserialize<T>(&mut self, reader: &mut T)
+//         where T: Read + ?Sized
+//     {
+//         self.reg.deserialize(reader);
+//         self.busy_cycles = reader.read_u32::<LittleEndian>().unwrap();
+//         self.isr_en = reader.read_u8().unwrap() != 0;
+//         self.isr_pending = reader.read_u8().unwrap() != 0;
+//         self.mode = CpuMode::try_from(reader.read_u8().unwrap()).unwrap();
+//     }
+// }
 
 impl Cpu {
     /// The number of cycles needed before an ISR can start
@@ -2387,7 +2388,7 @@ mod test {
 
     struct TestPack {
         cpu: Cpu,
-        ram: Ram,
+        ram: Ram<0x10000>,
     }
 
     #[derive(Clone, Copy)]
@@ -2401,7 +2402,7 @@ mod test {
         fn new() -> TestPack {
             TestPack{
                 cpu: Cpu::new(),
-                ram: Ram::new(0x10000, 0),
+                ram: Ram::new(0),
             }
         }
 
@@ -2469,11 +2470,11 @@ mod test {
         }
     }
 
-    fn get_ram() -> Ram {
-        Ram::new(0x10000, 0)
+    fn get_ram() -> Ram<0x10000> {
+        Ram::new(0)
     }
 
-    fn load_into_ram(ram:&mut Ram, inst: &[u8])
+    fn load_into_ram(ram:&mut Ram<0x10000>, inst: &[u8])
     {
         let mut addr = 0;
         for val in inst {
@@ -2482,39 +2483,39 @@ mod test {
         }
     }
 
-    fn get_memory_HL_setter(address: usize) ->  impl Fn(&mut Cpu, &mut Ram, u8)
+    fn get_memory_HL_setter(address: usize) ->  impl Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        move |cpu:&mut Cpu, ram:&mut Ram, value:u8| {
+        move |cpu:&mut Cpu, ram:&mut Ram<0x10000>, value:u8| {
             cpu.reg.write16(Register::HL, address as u16);
             ram.bus_write8(address, value);
         }
     }
 
-    fn get_memory_HL_getter(address:usize) -> impl Fn(&mut Cpu, &mut Ram) -> u8
+    fn get_memory_HL_getter(address:usize) -> impl Fn(&mut Cpu, &mut Ram<0x10000>) -> u8
     {
-        move |cpu:&mut Cpu, ram: &mut Ram| {
+        move |cpu:&mut Cpu, ram: &mut Ram<0x10000>| {
             cpu.reg.write16(Register::HL, address as u16);
             ram.bus_read8(address)
         }
     }
     
-    fn get_register8_setter(target:Register) -> impl Fn(&mut Cpu, &mut Ram, u8)
+    fn get_register8_setter(target:Register) -> impl Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        move |cpu:&mut Cpu, _:&mut Ram, value:u8| {
+        move |cpu:&mut Cpu, _:&mut Ram<0x10000>, value:u8| {
             cpu.reg.write8(target, value);
         }
     }
 
-    fn get_register8_getter(target:Register) -> impl Fn(&mut Cpu, &mut Ram) -> u8
+    fn get_register8_getter(target:Register) -> impl Fn(&mut Cpu, &mut Ram<0x10000>) -> u8
     {
-        move |cpu:&mut Cpu, _:&mut Ram| {
+        move |cpu:&mut Cpu, _:&mut Ram<0x10000>| {
             cpu.reg.read8(target)
         }
     }
 
-    fn get_immediate_u8_setter(pc_offset:u8) -> impl Fn(&mut Cpu, &mut Ram, u8)
+    fn get_immediate_u8_setter(pc_offset:u8) -> impl Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        move |cpu:&mut Cpu, ram:&mut Ram, value:u8| {
+        move |cpu:&mut Cpu, ram:&mut Ram<0x10000>, value:u8| {
             let target =cpu.reg.pc + pc_offset as u16;
             ram.bus_write8(target as usize, value);
         }
@@ -2732,7 +2733,7 @@ mod test {
     }
 
     fn test_op_add<T>(inst: &[u8], set_src:T, cycle_count:u8)
-        where T: Fn(&mut Cpu, &mut Ram, u8)
+        where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
         let mut cpu = Cpu::new();
         let mut ram = get_ram();
@@ -2788,7 +2789,7 @@ mod test {
     }
 
     fn test_op_addc<T>(inst: &[u8], set_src:T, cycle_count:u8)
-        where T: Fn(&mut Cpu, &mut Ram, u8)
+        where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
         let mut cpu = Cpu::new();
         let mut ram = get_ram();
@@ -2858,7 +2859,7 @@ mod test {
     }
 
     fn test_op_sub<T>(inst: &[u8], set_src:T, cycle_count:u8)
-        where T: Fn(&mut Cpu, &mut Ram, u8)
+        where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
         let mut cpu = Cpu::new();
         let mut ram = get_ram();
@@ -2892,7 +2893,7 @@ mod test {
     }
 
     fn test_op_sbc<T>(inst:&[u8], set_src:T, cycles:u8)
-        where T: Fn(&mut Cpu, &mut Ram, u8)
+        where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
         let mut cpu = Cpu::new();
         let mut ram = get_ram();
@@ -2975,7 +2976,7 @@ mod test {
     }
 
     fn test_op_and<T>(inst: &[u8], set_src:T, cycleCount:u8)
-        where T: Fn(&mut Cpu, &mut Ram, u8)
+        where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
         let mut cpu = Cpu::new();
         let mut ram = get_ram();
@@ -3018,7 +3019,7 @@ mod test {
     }
 
     fn test_op_xor<T>(inst: &[u8], set_src:T, cycleCount:u8)
-        where T: Fn(&mut Cpu, &mut Ram, u8)
+        where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
         let mut cpu = Cpu::new();
         let mut ram = get_ram();
@@ -3061,7 +3062,7 @@ mod test {
     }
 
     fn test_op_or<T>(inst: &[u8], set_src:T, cycleCount:u8)
-        where T: Fn(&mut Cpu, &mut Ram, u8)
+        where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
         let mut cpu = Cpu::new();
         let mut ram = get_ram();
@@ -3103,7 +3104,7 @@ mod test {
     }
 
     fn test_op_cp<T>(inst: &[u8], set_src:T, cycle_count:u8)
-        where T: Fn(&mut Cpu, &mut Ram, u8)
+        where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
         let mut cpu = Cpu::new();
         let mut ram = get_ram();
@@ -3323,8 +3324,8 @@ mod test {
     }
 
     fn test_op_rlc<S, G>(inst: &[u8], set: S, get: G, cycles: u8)
-        where S: Fn(&mut Cpu, &mut Ram, u8),
-              G: Fn(&mut Cpu, &mut Ram)->u8
+        where S: Fn(&mut Cpu, &mut Ram<0x10000>, u8),
+              G: Fn(&mut Cpu, &mut Ram<0x10000>)->u8
     {
         let mut cpu = Cpu::new();
         let mut ram = get_ram();
@@ -3371,8 +3372,8 @@ mod test {
     }
 
     fn test_op_rrc<S, G>(inst: &[u8], set: S, get: G, cycles: u8)
-        where S: Fn(&mut Cpu, &mut Ram, u8),
-              G: Fn(&mut Cpu, &mut Ram)->u8
+        where S: Fn(&mut Cpu, &mut Ram<0x10000>, u8),
+              G: Fn(&mut Cpu, &mut Ram<0x10000>)->u8
     {
         let mut cpu = Cpu::new();
         let mut ram = get_ram();
@@ -6180,43 +6181,43 @@ mod test {
         assert_eq!(cpu.reg.pc, 1);
     }
 
-    #[test]
-    fn cpu_serialize_deserialize()
-    {
-        // Setup the CPU with data to be serialized
-        let mut cpu = Cpu::new();
-        cpu.isr_en = true;
-        cpu.isr_pending = true;
-        cpu.busy_cycles = 42;
-        cpu.mode = CpuMode::Halted;
-        cpu.reg.a = 1;
-        cpu.reg.f = 2;
-        cpu.reg.b = 3;
-        cpu.reg.c = 4;
-        cpu.reg.d = 5;
-        cpu.reg.e = 6;
-        cpu.reg.h = 7;
-        cpu.reg.l = 8;
-        cpu.reg.sp = 0x090A;
-        cpu.reg.pc = 0x0B0C;
+    // #[test]
+    // fn cpu_serialize_deserialize()
+    // {
+    //     // Setup the CPU with data to be serialized
+    //     let mut cpu = Cpu::new();
+    //     cpu.isr_en = true;
+    //     cpu.isr_pending = true;
+    //     cpu.busy_cycles = 42;
+    //     cpu.mode = CpuMode::Halted;
+    //     cpu.reg.a = 1;
+    //     cpu.reg.f = 2;
+    //     cpu.reg.b = 3;
+    //     cpu.reg.c = 4;
+    //     cpu.reg.d = 5;
+    //     cpu.reg.e = 6;
+    //     cpu.reg.h = 7;
+    //     cpu.reg.l = 8;
+    //     cpu.reg.sp = 0x090A;
+    //     cpu.reg.pc = 0x0B0C;
 
-        // Serialize and deserialize the CPU
-        let mut data = [0u8; 19];
-        {
-            let mut writer = &mut data[..];
-            cpu.serialize(&mut writer);
-        }
-        let mut de_cpu = Cpu::new();
-        {
-            let mut reader = &data[..];
-            de_cpu.deserialize(&mut reader);
-        }
+    //     // Serialize and deserialize the CPU
+    //     let mut data = [0u8; 19];
+    //     {
+    //         let mut writer = &mut data[..];
+    //         cpu.serialize(&mut writer);
+    //     }
+    //     let mut de_cpu = Cpu::new();
+    //     {
+    //         let mut reader = &data[..];
+    //         de_cpu.deserialize(&mut reader);
+    //     }
 
-        // Make sure the two cpu structures match.
-        assert_eq!(cpu.reg, de_cpu.reg);
-        assert_eq!(cpu.busy_cycles, de_cpu.busy_cycles);
-        assert_eq!(cpu.isr_en, de_cpu.isr_en);
-        assert_eq!(cpu.isr_pending, de_cpu.isr_pending);
-        assert_eq!(cpu.mode, de_cpu.mode);
-    }
+    //     // Make sure the two cpu structures match.
+    //     assert_eq!(cpu.reg, de_cpu.reg);
+    //     assert_eq!(cpu.busy_cycles, de_cpu.busy_cycles);
+    //     assert_eq!(cpu.isr_en, de_cpu.isr_en);
+    //     assert_eq!(cpu.isr_pending, de_cpu.isr_pending);
+    //     assert_eq!(cpu.mode, de_cpu.mode);
+    // }
 }

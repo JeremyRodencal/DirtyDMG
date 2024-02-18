@@ -7,4 +7,4 @@ edition = "2018"
 
 [dependencies]
 dirtydmg-core = {path = "../dirtydmg-core"}
-sdl2 = "*"
+sdl2 = {version = "*", features=["bundled"]}

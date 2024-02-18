@@ -2,6 +2,9 @@
     clippy::bool_comparison,
 )]
 
+// #![no_std]
+extern crate no_std_compat as std;
+
 pub mod bus;
 #[allow(dead_code)]
 pub mod cartrige;

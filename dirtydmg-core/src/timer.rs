@@ -1,6 +1,7 @@
+use std::prelude::v1::*;
 use crate::bus::BusRW;
 use crate::interrupt::InterruptStatus;
-use std::io::{Write, Read};
+// use std::io::{Write, Read};
 use byteorder::{ReadBytesExt, WriteBytesExt, LittleEndian};
 
 const DIV_REG_ADDR:usize  = 0xFF04;
@@ -86,32 +87,32 @@ impl TimerUnit {
         // println!("Timer rate: {}", self.ticks_per_inc);
     }
 
-    pub fn serialize<T>(&self, writer: &mut T)
-        where T : Write + ?Sized
-    {
-        // Raw registers
-        writer.write_u8(self.div).unwrap();
-        writer.write_u8(self.tima).unwrap();
-        writer.write_u8(self.tma).unwrap();
-        writer.write_u8(self.tac).unwrap();
+    // pub fn serialize<T>(&self, writer: &mut T)
+    //     where T : Write + ?Sized
+    // {
+    //     // Raw registers
+    //     writer.write_u8(self.div).unwrap();
+    //     writer.write_u8(self.tima).unwrap();
+    //     writer.write_u8(self.tma).unwrap();
+    //     writer.write_u8(self.tac).unwrap();
 
-        // Timing functions.
-        writer.write_u16::<LittleEndian>(self.tima_inc_counter).unwrap();
-        writer.write_u16::<LittleEndian>(self.div_inc_counter).unwrap();
-    }
+    //     // Timing functions.
+    //     writer.write_u16::<LittleEndian>(self.tima_inc_counter).unwrap();
+    //     writer.write_u16::<LittleEndian>(self.div_inc_counter).unwrap();
+    // }
 
-    pub fn deserialze<T>(&mut self, reader: &mut T) 
-        where T : Read + ?Sized
-    {
-        self.div = reader.read_u8().unwrap();
-        self.tima = reader.read_u8().unwrap(); 
-        self.tma  = reader.read_u8().unwrap();
-        self.tac_write(reader.read_u8().unwrap());
+    // pub fn deserialze<T>(&mut self, reader: &mut T) 
+    //     where T : Read + ?Sized
+    // {
+    //     self.div = reader.read_u8().unwrap();
+    //     self.tima = reader.read_u8().unwrap(); 
+    //     self.tma  = reader.read_u8().unwrap();
+    //     self.tac_write(reader.read_u8().unwrap());
 
-        // Timing functions.
-        self.tima_inc_counter = reader.read_u16::<LittleEndian>().unwrap();
-        self.div_inc_counter  = reader.read_u16::<LittleEndian>().unwrap();
-    }
+    //     // Timing functions.
+    //     self.tima_inc_counter = reader.read_u16::<LittleEndian>().unwrap();
+    //     self.div_inc_counter  = reader.read_u16::<LittleEndian>().unwrap();
+    // }
 }
 
 impl BusRW for TimerUnit {

@@ -1,7 +1,8 @@
+use std::prelude::v1::*;
 use super::*;
 use byteorder::{WriteBytesExt, ReadBytesExt, LittleEndian};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Mbc2Cart {
     rom_offset: usize,
     ram_enabled: bool,
@@ -105,17 +106,17 @@ impl MapperRW for Mbc2Cart {
         }
     }
 
-    fn serialize(&self, writer: &mut dyn Write) {
-        writer.write_u32::<LittleEndian>(self.rom_offset as u32).unwrap();
-        writer.write_u8(self.ram_enabled as u8).unwrap();
-        writer.write_u8(self.is_ram_mode as u8).unwrap();
-    }
+    // fn serialize(&self, writer: &mut dyn Write) {
+    //     writer.write_u32::<LittleEndian>(self.rom_offset as u32).unwrap();
+    //     writer.write_u8(self.ram_enabled as u8).unwrap();
+    //     writer.write_u8(self.is_ram_mode as u8).unwrap();
+    // }
 
-    fn deserialize(&mut self, reader: &mut dyn Read) {
-        self.rom_offset = reader.read_u32::<LittleEndian>().unwrap() as usize;
-        self.ram_enabled  = reader.read_u8().unwrap() != 0;
-        self.is_ram_mode  = reader.read_u8().unwrap() != 0;
-    }
+    // fn deserialize(&mut self, reader: &mut dyn Read) {
+    //     self.rom_offset = reader.read_u32::<LittleEndian>().unwrap() as usize;
+    //     self.ram_enabled  = reader.read_u8().unwrap() != 0;
+    //     self.is_ram_mode  = reader.read_u8().unwrap() != 0;
+    // }
 
 }
 
@@ -129,27 +130,27 @@ mod test {
         assert!(false);
     }
 
-    #[test]
-    fn mbc2_serialize_deserialize_loop()
-    {
-        // Setup an mmc2 mapper
-        let mut mbc2_src = Mbc2Cart::new();
-        mbc2_src.ram_enabled = true;
-        mbc2_src.rom_offset = 0x2345;
-        mbc2_src.is_ram_mode = true;
-        let mbc2_src = mbc2_src;
+    // #[test]
+    // fn mbc2_serialize_deserialize_loop()
+    // {
+    //     // Setup an mmc2 mapper
+    //     let mut mbc2_src = Mbc2Cart::new();
+    //     mbc2_src.ram_enabled = true;
+    //     mbc2_src.rom_offset = 0x2345;
+    //     mbc2_src.is_ram_mode = true;
+    //     let mbc2_src = mbc2_src;
 
-        let mut buffer = [0u8; 7];
-        {
-            let mut writer = &mut buffer[..];
-            mbc2_src.serialize(&mut writer);
-        }
-        let mut mbc2_dst = Mbc2Cart::new();
-        {
-            let mut reader = &buffer[..];
-            mbc2_dst.deserialize(&mut reader);
-        }
+    //     let mut buffer = [0u8; 7];
+    //     {
+    //         let mut writer = &mut buffer[..];
+    //         mbc2_src.serialize(&mut writer);
+    //     }
+    //     let mut mbc2_dst = Mbc2Cart::new();
+    //     {
+    //         let mut reader = &buffer[..];
+    //         mbc2_dst.deserialize(&mut reader);
+    //     }
 
-        assert_eq!(mbc2_src, mbc2_dst);
-    }
+    //     assert_eq!(mbc2_src, mbc2_dst);
+    // }
 }

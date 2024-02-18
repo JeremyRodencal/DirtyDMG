@@ -1,6 +1,3 @@
-use std::rc::Rc;
-use std::cell::RefCell;
-
 // A trait that lets data be written and read from an address.
 pub trait BusRW{
     fn bus_write8(&mut self, addr:usize, value:u8);
@@ -19,91 +16,91 @@ pub trait BusRW{
     }
 }
 
-// An item to encapsulate a device attached to a bus.
-pub struct BusItem {
-    start_addr: usize,
-    end_addr: usize,
-    item: Rc<RefCell<dyn BusRW>>
-}
+// // An item to encapsulate a device attached to a bus.
+// pub struct BusItem {
+//     start_addr: usize,
+//     end_addr: usize,
+//     item: UnsafeCell<dyn BusRW>
+// }
 
-impl BusItem {
+// impl BusItem {
 
-    pub fn new(start_addr: usize, end_addr: usize, item: Rc<RefCell<dyn BusRW>>) -> BusItem
-    {
-        BusItem {
-            start_addr,
-            end_addr,
-            item: item.clone()
-        }
-    }
+//     pub fn new(start_addr: usize, end_addr: usize, item: UnsafeCell<dyn BusRW>) -> BusItem
+//     {
+//         BusItem {
+//             start_addr,
+//             end_addr,
+//             item: item.clone()
+//         }
+//     }
 
-    pub fn in_range(&self, addr:usize) -> bool
-    {
-        self.start_addr <= addr && self.end_addr >= addr
-    }
+//     pub fn in_range(&self, addr:usize) -> bool
+//     {
+//         self.start_addr <= addr && self.end_addr >= addr
+//     }
 
-    pub fn bus_write8(&self, addr: usize, value: u8)
-    {
-        self.item.as_ref().borrow_mut().bus_write8(addr, value);
-    }
+//     pub fn bus_write8(&self, addr: usize, value: u8)
+//     {
+//         self.item.as_ref().borrow_mut().bus_write8(addr, value);
+//     }
 
-    pub fn bus_write16(&self, addr: usize, value: u16)
-    {
-        self.item.as_ref().borrow_mut().bus_write16(addr, value);
-    }
+//     pub fn bus_write16(&self, addr: usize, value: u16)
+//     {
+//         self.item.as_ref().borrow_mut().bus_write16(addr, value);
+//     }
 
-    pub fn bus_read8(&self, addr: usize) -> u8
-    {
-        return self.item.as_ref().borrow_mut().bus_read8(addr);
-    }
+//     pub fn bus_read8(&self, addr: usize) -> u8
+//     {
+//         return self.item.as_ref().borrow_mut().bus_read8(addr);
+//     }
 
-    pub fn bus_read16(&self, addr:usize) -> u16
-    {
-        return self.item.as_ref().borrow_mut().bus_read16(addr);
-    }
-}
+//     pub fn bus_read16(&self, addr:usize) -> u16
+//     {
+//         return self.item.as_ref().borrow_mut().bus_read16(addr);
+//     }
+// }
 
-pub struct Bus {
-    members: Vec<BusItem>
-}
+// pub struct Bus <const N: usize>{
+//     members: ArrayVec<BusItem, N>
+// }
 
-impl Bus {
-    pub fn new()->Bus {
-        Bus {
-            members: Vec::new()
-        }
-    }
+// impl <const N: usize>Bus<N> {
+//     pub fn new()->Bus<N> {
+//         Bus {
+//             members: ArrayVec::new()
+//         }
+//     }
 
-    fn get_item(&self, addr:usize)->Option<&BusItem>{
-        self.members.iter().find(|&x|x.in_range(addr))
-    }
+//     fn get_item(&self, addr:usize)->Option<&BusItem>{
+//         self.members.iter().find(|&x|x.in_range(addr))
+//     }
 
-    pub fn add_item(&mut self, item:BusItem)
-    {
-        self.members.push(item);
-    }
-}
+//     pub fn add_item(&mut self, item:BusItem)
+//     {
+//         self.members.push(item);
+//     }
+// }
 
-impl Default for Bus {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+// impl <const N:usize> Default for Bus<N> {
+//     fn default() -> Self {
+//         Self::new()
+//     }
+// }
 
-impl BusRW for Bus {
+// impl <const N:usize> BusRW for Bus<N> {
 
-    fn bus_write8(&mut self, addr:usize, value:u8)
-    {
-        if let Some(item) = self.get_item(addr) {
-            item.bus_write8(addr, value);
-        }
-    }
+//     fn bus_write8(&mut self, addr:usize, value:u8)
+//     {
+//         if let Some(item) = self.get_item(addr) {
+//             item.bus_write8(addr, value);
+//         }
+//     }
 
-    fn bus_read8(&mut self, addr:usize) -> u8
-    {
-        match self.get_item(addr){
-            Some(x) => x.bus_read8(addr),
-            None => 0xff
-        }
-    }
-}
+//     fn bus_read8(&mut self, addr:usize) -> u8
+//     {
+//         match self.get_item(addr){
+//             Some(x) => x.bus_read8(addr),
+//             None => 0xff
+//         }
+//     }
+// }
