@@ -14,12 +14,12 @@ use crate::sound::Apu;
 // use core::io::{Write, Read};
 use core::cell::UnsafeCell;
 
-pub struct Dmg{
+pub struct Dmg<'a>{
     pub cpu: UnsafeCell<Cpu>,
     zero_page: UnsafeCell<Ram<127>>,
     ram: UnsafeCell<Ram<0x2000>>,
     isr: UnsafeCell<InterruptStatus>,
-    cart: UnsafeCell<Cartrige>,
+    cart: UnsafeCell<Cartrige<'a>>,
     pub ppu: UnsafeCell<PPU>,
     stu: UnsafeCell<SerialUnit>,
     tu: UnsafeCell<TimerUnit>,
@@ -27,7 +27,7 @@ pub struct Dmg{
     pub apu: UnsafeCell<Apu>,
 }
 
-impl BusRW for Dmg
+impl <'a> BusRW for Dmg<'a>
 {
     fn bus_write8(&mut self, addr:usize, value:u8) {
         unsafe{
@@ -72,14 +72,14 @@ impl BusRW for Dmg
     }
 }
 
-impl Dmg {
+impl <'a> Dmg<'a> {
 
-    pub fn new() -> Dmg {
+    pub fn new(cart_ram: &'a mut [u8], cart_rom: &'a [u8]) -> Dmg<'a>{
         // components that will live on the bus
         let ram = UnsafeCell::new(Ram::<0x2000>::new(0xC000));
         let zero_page = UnsafeCell::new(Ram::<127>::new(0xFF80));
         let isr = UnsafeCell::new(InterruptStatus::new());
-        let cart = UnsafeCell::new(Cartrige::new());
+        let cart = UnsafeCell::new(Cartrige::new(cart_ram, cart_rom));
         let ppu = UnsafeCell::new(PPU::new());
         let stu = UnsafeCell::new(SerialUnit::new());
         let tu = UnsafeCell::new(TimerUnit::new());
@@ -111,7 +111,7 @@ impl Dmg {
         cpu.reg.h = 0x01;
         cpu.reg.l = 0x4D;
         cpu.reg.sp = 0xFFFE;
-        Dmg {
+        Dmg{
             cpu:UnsafeCell::new(cpu),
             zero_page,
             ram,
@@ -126,11 +126,9 @@ impl Dmg {
     }
 
     // Attempts to load the specified rom file into the system.
-    pub fn load_rom(&mut self, data: &[u8]) -> Result<(), u32>{
+    pub fn load_rom(&mut self, data: &'a [u8], ram: &'a mut[u8]) -> Result<(), u32>{
         self.cpu.get_mut().reg.pc = 0x100;
-        unsafe{
-            self.cart.get_mut().load_rom(data)
-        }
+        self.cart.get_mut().load_rom(ram, data)
     }
 
     pub fn load_sram(&mut self, data: &[u8]){
@@ -202,8 +200,8 @@ impl Dmg {
     // }
 }
 
-impl Default for Dmg {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+// impl Default for Dmg {
+//     fn default() -> Self {
+//         Self::new()
+//     }
+// }

@@ -8,10 +8,10 @@ use crate::bus::BusRW;
 
 trait MapperRW{
     /// Reads a single byte from the mapper.
-    fn read(&mut self, rom:&mut [u8], ram:&mut [u8], addr:u16) -> u8;
+    fn read(&mut self, rom:&[u8], ram:&mut [u8], addr:u16) -> u8;
 
     /// Writes a single byte to the mapper.
-    fn write(&mut self, rom:&mut [u8], ram:&mut [u8], addr:u16, value:u8);
+    fn write(&mut self, rom:&[u8], ram:&mut [u8], addr:u16, value:u8);
 
     // /// Serializes the internal mapper state.
     // fn serialize(&self, _writer: &mut dyn Write);
@@ -139,42 +139,32 @@ union MapperUnion{
     m5: mbc5::Mbc5Cart
 }
 
-pub struct Cartrige
+pub struct Cartrige<'a>
 {
-    rom: [u8; 1024 * 1024],
-    rom_size: usize,
-    ram: [u8; 1024 * 128],
-    ram_size: usize,
+    rom: &'a [u8],
+    ram: &'a mut[u8],
     mapperType: MapperType,
     mapper: MapperUnion
 }
 
-impl Cartrige {
-    pub fn new() -> Cartrige{
-        Cartrige {
-            ram: [0u8; 1024*128],
-            ram_size: 0,
-            rom: [0u8; 1024*1024],
-            rom_size: 0,
+impl <'a> Cartrige <'a> {
+    pub fn new(ram: &'a mut [u8], rom: &'a [u8]) -> Cartrige<'a>{
+        Cartrige{
+            ram,
+            rom, 
             mapperType: MapperType::Rom,
             mapper: MapperUnion{none: no_mapper::NoMapper{}},
         }
     }
 
-    pub fn from_data(rom_data: &[u8]) -> Result<Cartrige, u32>
+    pub fn from_data(ram:&'a mut[u8], rom_data: &'a [u8]) -> Result<Cartrige<'a>, u32>
     {
         if rom_data.len() > 0x8000{
             return Err(1);
         }
 
         let info = CartInfo::from_header(rom_data)?;
-        let mut cart = Cartrige::new();
-        cart.ram_size = info.ram_size;
-        cart.rom_size = info.rom_size;
-        for i in 0..rom_data.len()
-        {
-            cart.rom[i] = rom_data[i]
-        }
+        let mut cart = Cartrige::new(ram, rom_data);
         match info.mapper {
             MapperType::Rom => {},
             MapperType::Mbc1 => {
@@ -195,14 +185,11 @@ impl Cartrige {
         Ok(cart)
     }
 
-    pub fn load_rom(&mut self, rom_data: &[u8]) -> Result<(), u32>
+    pub fn load_rom(&mut self, ram: &'a mut[u8], rom_data: &'a[u8]) -> Result<(), u32>
     {
         let info = CartInfo::from_header(rom_data)?;
         self.ram.fill(0);
-        self.ram_size = info.ram_size;
-        self.rom.fill(0);
-        self.rom_size = info.rom_size;
-        for i in 0..rom_data.len() { self.rom[i] = rom_data[i] }
+        self.rom = rom_data;
         self.mapper = 
         match info.mapper {
             MapperType::Rom => {
@@ -233,7 +220,7 @@ impl Cartrige {
     }
 
     pub fn get_ram(&self, buffer: &mut [u8]) -> usize{
-        let size = core::cmp::min(buffer.len(), self.ram_size) as usize;
+        let size = core::cmp::min(buffer.len(), self.ram.len()) as usize;
         (&mut buffer[0..size]).clone_from_slice(&self.rom[0..size]);
         size
     }
@@ -263,16 +250,16 @@ impl Cartrige {
 
 }
 
-impl BusRW for Cartrige {
+impl <'a> BusRW for Cartrige<'a> {
     fn bus_read8(&mut self, addr:usize) -> u8
     {
         unsafe {
             match self.mapperType {
-                MapperType::Rom => self.mapper.none.read(&mut self.ram, &mut self.rom, addr as u16),
-                MapperType::Mbc1 => self.mapper.m1.read(&mut self.ram, &mut self.rom, addr as u16),
-                MapperType::Mbc2 => self.mapper.m2.read(&mut self.ram, &mut self.rom, addr as u16),
-                MapperType::Mbc3 => self.mapper.m3.read(&mut self.ram, &mut self.rom, addr as u16),
-                MapperType::Mbc5 => self.mapper.m5.read(&mut self.ram, &mut self.rom, addr as u16),
+                MapperType::Rom => self.mapper.none.read(self.rom, self.ram, addr as u16),
+                MapperType::Mbc1 => self.mapper.m1.read(self.rom, self.ram, addr as u16),
+                MapperType::Mbc2 => self.mapper.m2.read(self.rom, self.ram, addr as u16),
+                MapperType::Mbc3 => self.mapper.m3.read(self.rom, self.ram, addr as u16),
+                MapperType::Mbc5 => self.mapper.m5.read(self.rom, self.ram, addr as u16),
                 _ => panic!("Unsupported mapper")
             }
         }
@@ -282,22 +269,23 @@ impl BusRW for Cartrige {
     {
         unsafe {
             match self.mapperType {
-                MapperType::Rom => self.mapper.none.write(&mut self.ram, &mut self.rom, addr as u16, value),
-                MapperType::Mbc1 => self.mapper.m1.write(&mut self.ram, &mut self.rom, addr as u16, value),
-                MapperType::Mbc2 => self.mapper.m2.write(&mut self.ram, &mut self.rom, addr as u16, value),
-                MapperType::Mbc3 => self.mapper.m3.write(&mut self.ram, &mut self.rom, addr as u16, value),
-                MapperType::Mbc5 => self.mapper.m5.write(&mut self.ram, &mut self.rom, addr as u16, value),
+                MapperType::Rom => self.mapper.none.write(self.rom, self.ram, addr as u16, value),
+                MapperType::Mbc1 => self.mapper.m1.write(self.rom, self.ram, addr as u16, value),
+                MapperType::Mbc2 => self.mapper.m2.write(self.rom, self.ram, addr as u16, value),
+                MapperType::Mbc3 => self.mapper.m3.write(self.rom, self.ram, addr as u16, value),
+                MapperType::Mbc5 => self.mapper.m5.write(self.rom, self.ram, addr as u16, value),
                 _ => panic!("Unsupported mapper")
             }
         }
     }
 }
 
-impl Default for Cartrige {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+// TODO: is there any way to implement default for this with references?
+// impl <'a> Default for Cartrige <'a> {
+//     fn default() -> Self {
+//         Self::new()
+//     }
+// }
 
 #[cfg(test)]
 mod test {
@@ -305,11 +293,11 @@ mod test {
 
     impl MapperRW for [u8;5]
     {
-        fn read(&mut self, _rom:&mut [u8], _ram:&mut [u8], addr:u16) -> u8 {
+        fn read(&mut self, _rom:&[u8], _ram:&mut [u8], addr:u16) -> u8 {
             return self[addr as usize];
         }
 
-        fn write(&mut self, _rom:&mut [u8], _ram:&mut [u8], addr:u16, value:u8) {
+        fn write(&mut self, _rom:&[u8], _ram:&mut [u8], addr:u16, value:u8) {
             self[addr as usize] = value;
         }
 

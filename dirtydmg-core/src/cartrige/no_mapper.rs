@@ -5,7 +5,7 @@ pub struct NoMapper { }
 
 impl MapperRW for NoMapper {
 
-    fn read(&mut self, _ram: &mut [u8], rom: &mut [u8], addr:u16) -> u8{
+    fn read(&mut self, rom: &[u8], _ram: &mut [u8], addr:u16) -> u8{
         match addr {
             // Return values strait up if they are in the rom area.
             0x0000..=0x7FFF => {
@@ -18,7 +18,7 @@ impl MapperRW for NoMapper {
         }
     }
 
-    fn write(&mut self, _:&mut [u8], _:&mut [u8], _:u16, _:u8) {
+    fn write(&mut self, _:&[u8], _:&mut [u8], _:u16, _:u8) {
         // Nothing to do, ROM only.
     }
 

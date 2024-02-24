@@ -61,7 +61,7 @@ impl Mbc3Cart {
 
 impl MapperRW for Mbc3Cart {
 
-    fn read(&mut self, ram: &mut [u8], rom: &mut [u8], addr:u16) -> u8{
+    fn read(&mut self, rom: &[u8], ram: &mut [u8], addr:u16) -> u8{
         let addr = addr as usize;
         match addr {
             // Bank zero area
@@ -83,7 +83,7 @@ impl MapperRW for Mbc3Cart {
         }
     }
 
-    fn write(&mut self, ram:&mut [u8], _:&mut [u8], addr:u16, value:u8) {
+    fn write(&mut self, rom:&[u8], ram:&mut [u8], addr:u16, value:u8) {
         let addr = addr as usize;
         match addr {
             // Ram enable register write

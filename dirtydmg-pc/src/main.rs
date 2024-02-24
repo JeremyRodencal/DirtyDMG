@@ -206,26 +206,20 @@ fn main() {
     let path = &args[1];
     println!("ROM PATH: {}", path);
 
-    let mut dmg = Box::new(Dmg::new());
-
     // Load the rom into the DMG.
-    let rom_data = load_file(path);
-    match rom_data {
-        Err(x) => {
-            println!("Error loading rom file: {}", x);
-            return;
-        },
-        Ok(x) => {
-            dmg.load_rom(&x).unwrap();
-        }
+    let rom_data = load_file(path).unwrap_or(vec!());
+    if rom_data.len() == 0
+    {
+        println!("Error loading rom file: {}", path);
+        return;
     }
 
     let ram_filepath = path.to_owned() + ".sram";
-    let ram_data = load_sram(&ram_filepath);
-    if let Ok(sram) = ram_data {
-        dmg.load_sram(&sram);
-    }
-    let state_filepath = path.to_owned() + "_1.state";
+    let max_ram_size:usize = 1024 * 32;
+    let mut ram_data = load_sram(&ram_filepath).unwrap_or(vec!(0u8; max_ram_size));
+    // let state_filepath = path.to_owned() + "_1.state";
+
+    let mut dmg = Dmg::new(&mut ram_data, &rom_data);
 
     let scale = 4;
 
