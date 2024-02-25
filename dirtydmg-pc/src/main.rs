@@ -219,7 +219,10 @@ fn main() {
     let mut ram_data = load_sram(&ram_filepath).unwrap_or(vec!(0u8; max_ram_size));
     // let state_filepath = path.to_owned() + "_1.state";
 
-    let mut dmg = Dmg::new(&mut ram_data, &rom_data);
+    let mut fake_ram = [0u8];
+    let fake_rom = [0u8];
+    let mut dmg = Dmg::new(&mut fake_ram, &fake_rom);
+    dmg.load_rom(&rom_data, &mut ram_data).unwrap();
 
     let scale = 4;
 

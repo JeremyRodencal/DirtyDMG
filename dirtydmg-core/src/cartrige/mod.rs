@@ -188,23 +188,29 @@ impl <'a> Cartrige <'a> {
     pub fn load_rom(&mut self, ram: &'a mut[u8], rom_data: &'a[u8]) -> Result<(), u32>
     {
         let info = CartInfo::from_header(rom_data)?;
-        self.ram.fill(0);
+        self.ram = ram;
         self.rom = rom_data;
+        self.mapperType = info.mapper;
         self.mapper = 
         match info.mapper {
             MapperType::Rom => {
+                print!("Load Detected No Mapper");
                 MapperUnion{none:no_mapper::NoMapper{}}
             },
             MapperType::Mbc1 => {
+                print!("Load Detected Mbc1");
                 MapperUnion{m1: mbc1::Mbc1Cart::new()}
             },
             MapperType::Mbc2 => {
+                print!("Load Detected Mbc2");
                 MapperUnion{m2: mbc2::Mbc2Cart::new()}
             },
             MapperType::Mbc3 => {
+                print!("Load Detected Mbc3");
                 MapperUnion{m3: mbc3::Mbc3Cart::new()}
             }
             MapperType::Mbc5 => {
+                print!("Load Detected Mbc5");
                 MapperUnion{m5: mbc5::Mbc5Cart::new()}
             },
             _ => panic!("Unsupported mapper type")
