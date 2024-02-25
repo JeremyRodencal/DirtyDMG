@@ -4,8 +4,11 @@ version = "0.1.0"
 authors = ["Jeremy Rodencal <jeremy.rodencal@gmail.com>"]
 edition = "2018"
 
+[lib]
+crate-type = ["lib", "staticlib"]
+
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-byteorder = "1.4.3"
-no-std-compat = { version = "0.4.1", features = ["compat_macros", "std"] }
+byteorder = {version = "1", default-features = false }
+no-std-compat = { version = "0.4.1", features = ["compat_macros"] }

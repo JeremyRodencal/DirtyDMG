@@ -2,7 +2,7 @@
     clippy::bool_comparison,
 )]
 
-// #![no_std]
+#![no_std]
 extern crate no_std_compat as std;
 
 pub mod bus;
@@ -21,3 +21,12 @@ pub mod timer;
 pub mod interface;
 pub mod input;
 pub mod sound;
+
+
+mod local_panic{
+    use core::panic::PanicInfo;
+    #[panic_handler]
+    fn panic(info: &PanicInfo) -> ! {
+        loop {}
+    }
+}

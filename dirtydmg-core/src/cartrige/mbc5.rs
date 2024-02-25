@@ -1,5 +1,5 @@
 use std::prelude::v1::*;
-use byteorder::{ReadBytesExt, WriteBytesExt, LittleEndian};
+use byteorder::{LittleEndian};
 
 use super::*;
 

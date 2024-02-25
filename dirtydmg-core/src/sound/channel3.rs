@@ -1,6 +1,6 @@
 use std::prelude::v1::*;
 // use std::io::{Read, Write};
-use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
+use byteorder::LittleEndian;
 use crate::bus::BusRW;
 
 #[derive(PartialEq, Eq, Debug)]

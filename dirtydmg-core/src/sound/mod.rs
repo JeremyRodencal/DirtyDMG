@@ -1,5 +1,7 @@
 // use std::io::{Read,Write};
-use byteorder::{ReadBytesExt, WriteBytesExt, LittleEndian};
+use byteorder::LittleEndian;
+use core::default::Default;
+use core::option::Option;
 mod channel1;
 mod channel2;
 mod channel3;
@@ -93,7 +95,7 @@ impl Apu {
             frame_sweep_counter: 0,
             sample_ticks: 95,
             subtick_counter: 0,
-            sample: None,
+            sample: Option::None,
             ch_user_enable: [true;4],
         }
     }
@@ -220,7 +222,7 @@ impl Apu {
 
     pub fn get_sample(&mut self) -> Option<(i8, i8)>{
         let sample = self.sample;
-        self.sample = None;
+        self.sample = Option::None;
 
         sample
     }
@@ -477,7 +479,6 @@ impl Default for Apu {
         Self::new()
     }
 }
-
 
 #[cfg(test)]
 mod test{

@@ -1,6 +1,6 @@
 use std::prelude::v1::*;
 use super::MapperRW;
-use byteorder::{WriteBytesExt, ReadBytesExt, LittleEndian};
+use byteorder::{LittleEndian};
 
 #[derive(Clone, Copy)]
 pub struct Mbc1Cart {

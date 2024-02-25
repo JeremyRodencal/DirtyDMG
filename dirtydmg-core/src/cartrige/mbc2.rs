@@ -1,6 +1,6 @@
 use std::prelude::v1::*;
 use super::*;
-use byteorder::{WriteBytesExt, ReadBytesExt, LittleEndian};
+use byteorder::{LittleEndian};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Mbc2Cart {

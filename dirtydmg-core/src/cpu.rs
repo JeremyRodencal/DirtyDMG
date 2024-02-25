@@ -1,5 +1,5 @@
 use std::prelude::v1::*;
-use byteorder::{WriteBytesExt, ReadBytesExt, ByteOrder, LittleEndian};
+use byteorder::{ByteOrder, LittleEndian};
 // use std::io::{Read, Write};
 use std::convert::{TryFrom};
 use crate::interrupt::InterruptStatus;

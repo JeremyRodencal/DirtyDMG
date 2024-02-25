@@ -1,3 +1,4 @@
+use std::prelude::v1::*;
 mod mbc1;
 mod mbc2;
 mod mbc3;

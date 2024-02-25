@@ -1,6 +1,6 @@
 use std::prelude::v1::*;
 // use std::io::{Write, Read};
-use byteorder::{WriteBytesExt, ReadBytesExt, LittleEndian};
+use byteorder::{LittleEndian};
 
 #[derive(PartialEq, Eq, Debug)]
 pub struct Channel1{

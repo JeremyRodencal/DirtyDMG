@@ -1,6 +1,6 @@
 use std::prelude::v1::*;
 // use std::io::{Read, Write};
-use byteorder::{ReadBytesExt, WriteBytesExt};
+// use byteorder::{ReadBytesExt, WriteBytesExt};
 use super::{AudioChannel, AudioOutput};
 
 #[derive(PartialEq, Eq, Debug)]

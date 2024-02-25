@@ -1,6 +1,6 @@
 use std::prelude::v1::*;
 // use std::io::{Read, Write};
-use byteorder::{ReadBytesExt, WriteBytesExt, LittleEndian};
+use byteorder::{LittleEndian};
 use crate::bus::{BusRW};
 use crate::interrupt::InterruptStatus;
 use crate::interface::ScanlineBuffer;

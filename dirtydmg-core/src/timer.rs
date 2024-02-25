@@ -2,7 +2,7 @@ use std::prelude::v1::*;
 use crate::bus::BusRW;
 use crate::interrupt::InterruptStatus;
 // use std::io::{Write, Read};
-use byteorder::{ReadBytesExt, WriteBytesExt, LittleEndian};
+use byteorder::LittleEndian;
 
 const DIV_REG_ADDR:usize  = 0xFF04;
 const TIMA_REG_ADDR:usize = 0xFF05;

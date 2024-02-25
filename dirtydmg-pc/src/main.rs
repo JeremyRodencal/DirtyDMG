@@ -198,6 +198,8 @@ fn terrible_hat_change_proc(dmg: &mut Dmg, hat_handler: &input::HatSwitchHandler
 
 fn main() {
 
+    println!("DMG Size is: {}", std::mem::size_of::<Dmg>());
+
     let args:Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         println!("At least one command line argument must be provided.");
