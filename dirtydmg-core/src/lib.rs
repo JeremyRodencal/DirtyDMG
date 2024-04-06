@@ -22,7 +22,7 @@ pub mod interface;
 pub mod input;
 pub mod sound;
 
-
+#[cfg(feature = "no_std")]
 mod local_panic{
     use core::panic::PanicInfo;
     #[panic_handler]

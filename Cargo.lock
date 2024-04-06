@@ -44,6 +44,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dirtydmg-core-ffi"
+version = "0.1.0"
+dependencies = [
+ "dirtydmg-core",
+]
+
+[[package]]
 name = "dirtydmg-pc"
 version = "0.1.0"
 dependencies = [
