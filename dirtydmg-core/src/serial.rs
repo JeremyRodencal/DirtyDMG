@@ -1,5 +1,5 @@
 use crate::bus::BusRW;
-use crate::interrupt::InterruptStatus;
+use crate::interrupt::{InterruptStatus, InterruptStatusInterface};
 
 const SB_REG_ADDR:usize = 0xFF01;
 const SC_REG_ADDR:usize = 0xFF02;

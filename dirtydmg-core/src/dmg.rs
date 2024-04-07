@@ -1,11 +1,11 @@
 use crate::cpu::{Cpu};
 use crate::ram::Ram;
 use crate::bus::BusRW;
-use crate::interrupt::InterruptStatus;
+use crate::interrupt::{InterruptStatus, InterruptStatusState, InterruptStatusInterface};
 use crate::cartrige::{Cartrige};
 use crate::ppu::{PPU};
 use crate::serial::{SerialUnit};
-use crate::timer::TimerUnit;
+use crate::timer::{TimerUnit, TimerUnitState, TimerReg, TimerUnitUpdate};
 use crate::input::{Gamepad, Button};
 use crate::sound::Apu;
 
@@ -22,7 +22,7 @@ pub struct Dmg<'a>{
     cart: UnsafeCell<Cartrige<'a>>,
     pub ppu: UnsafeCell<PPU>,
     stu: UnsafeCell<SerialUnit>,
-    tu: UnsafeCell<TimerUnit>,
+    tu: TimerUnit,
     gamepad: UnsafeCell<Gamepad>,
     pub apu: UnsafeCell<Apu>,
 }
@@ -39,7 +39,7 @@ impl <'a> BusRW for Dmg<'a>
                 0xFE00..=0xFE9F => {(*self.ppu.get()).bus_write8(addr, value)}
                 0xFF00..=0xFF00 => {(*self.gamepad.get()).bus_write8(addr, value)}
                 //bus.add_item(BusItem::new(0xFF01, 0xFF02, stu.clone()));
-                0xFF04..=0xFF07 => {(*self.tu.get()).bus_write8(addr, value)}
+                0xFF04..=0xFF07 => {self.tu.bus_write8(addr, value)}
                 0xFF0F..=0xFF0F => {(*self.isr.get()).bus_write8(addr, value)}
                 0xFF10..=0xFF3F => {(*self.apu.get()).bus_write8(addr, value)}
                 0xFF40..=0xFF4B => {(*self.ppu.get()).bus_write8(addr, value)}
@@ -60,7 +60,7 @@ impl <'a> BusRW for Dmg<'a>
                 0xFE00..=0xFE9F => {(*self.ppu.get()).bus_read8(addr)}
                 0xFF00..=0xFF00 => {(*self.gamepad.get()).bus_read8(addr)}
                 //bus.add_item(BusItem::new(0xFF01, 0xFF02, stu.clone()));
-                0xFF04..=0xFF07 => {(*self.tu.get()).bus_read8(addr)}
+                0xFF04..=0xFF07 => {self.tu.bus_read8(addr)}
                 0xFF0F..=0xFF0F => {(*self.isr.get()).bus_read8(addr)}
                 0xFF10..=0xFF3F => {(*self.apu.get()).bus_read8(addr)}
                 0xFF40..=0xFF4B => {(*self.ppu.get()).bus_read8(addr)}
@@ -71,6 +71,80 @@ impl <'a> BusRW for Dmg<'a>
         }
     }
 }
+
+impl <'a> InterruptStatusState for Dmg<'a> 
+{
+
+    #[inline(always)]
+    fn read_reg(&self, reg:crate::interrupt::IsrReg) -> u8 {
+        // TODO temporary unsafe while the system is converted over to the new trait setup.
+        unsafe{
+            (*self.isr.get()).read_reg(reg)
+        }
+    }
+
+    #[inline(always)]
+    fn write_reg(&mut self, reg:crate::interrupt::IsrReg, value: u8) {
+        // TODO temporary unsafe while the system is converted over to the new trait setup.
+        unsafe {
+            (*self.isr.get()).write_reg(reg, value);
+        }
+    }
+}
+
+impl <'a> TimerUnitState for Dmg<'a>
+{
+    #[inline(always)]
+    fn write_reg(&mut self, reg: TimerReg, value: u8) {
+        self.tu.write_reg(reg, value);
+    }
+
+    #[inline(always)]
+    fn read_reg(&self, reg: TimerReg) -> u8 {
+        self.tu.read_reg(reg)
+    }
+
+    #[inline(always)]
+    fn read_ticks_per_inc(&self) -> u16 {
+        self.tu.read_ticks_per_inc()
+    }
+
+    #[inline(always)]
+    fn write_ticks_per_inc(&mut self, value:u16) {
+        self.tu.write_ticks_per_inc(value)
+    }
+
+    #[inline(always)]
+    fn read_enabled(&self) -> bool {
+        self.tu.read_enabled()
+    }
+
+    #[inline(always)]
+    fn write_enabled(&mut self, value:bool) {
+        self.tu.write_enabled(value);
+    }
+
+    #[inline(always)]
+    fn read_tima_inc_counter(&self) -> u16 {
+        self.tu.read_tima_inc_counter()
+    }
+
+    #[inline(always)]
+    fn write_tima_inc_counter(&mut self, value:u16) {
+        self.tu.write_tima_inc_counter(value);
+    }
+
+    #[inline(always)]
+    fn read_div_inc_counter(&self) -> u16 {
+        self.tu.read_div_inc_counter()
+    }
+
+    #[inline(always)]
+    fn write_div_inc_counter(&mut self, value:u16) {
+        self.tu.write_div_inc_counter(value);
+    }
+}
+
 
 impl <'a> Dmg<'a> {
 
@@ -85,22 +159,6 @@ impl <'a> Dmg<'a> {
         let tu = UnsafeCell::new(TimerUnit::new());
         let gamepad =  UnsafeCell::new(Gamepad::new());
         let apu = UnsafeCell::new(Apu::new());
-
-        // // Map components to the bus.
-        // let mut bus = Bus::new();
-        // bus.add_item(BusItem::new(0x0000, 0x7FFF, cart.clone()));
-        // bus.add_item(BusItem::new(0x8000, 0x9FFF, ppu.clone()));
-        // bus.add_item(BusItem::new(0xA000, 0xBFFF, cart.clone()));
-        // bus.add_item(BusItem::new(0xC000, 0xDFFF, ram.clone()));
-        // bus.add_item(BusItem::new(0xFE00, 0xFE9F, ppu.clone()));
-        // bus.add_item(BusItem::new(0xFF00, 0xFF00, gamepad.clone()));
-        // //bus.add_item(BusItem::new(0xFF01, 0xFF02, stu.clone()));
-        // bus.add_item(BusItem::new(0xFF04, 0xFF07, tu.clone()));
-        // bus.add_item(BusItem::new(0xFF0F, 0xFF0F, isr.clone()));
-        // bus.add_item(BusItem::new(0xFF10, 0xFF3F, apu.clone()));
-        // bus.add_item(BusItem::new(0xFF40, 0xFF4B, ppu.clone()));
-        // bus.add_item(BusItem::new(0xFF80, 0xFFFE, zero_page.clone()));
-        // bus.add_item(BusItem::new(0xFFFF, 0xFFFF, isr.clone()));
 
         let mut cpu = Cpu::new();
         cpu.reg.a = 0x01;
@@ -119,7 +177,7 @@ impl <'a> Dmg<'a> {
             cart,
             ppu,
             stu,
-            tu,
+            tu: TimerUnit::new(),
             gamepad,
             apu,
         }
@@ -157,7 +215,7 @@ impl <'a> Dmg<'a> {
             //     stdout().flush().unwrap();
             // };
             // Update the timer unit with cpu ticks (not machine cycles)
-            self.tu.get_mut().update( cycles as u16 * 4, &mut *isr);
+            <Self as TimerUnitUpdate<Dmg<'a>>>::update(self, cycles as u16 * 4);
             self.apu.get_mut().tick(cycles as u16 * 4);
         }
     }

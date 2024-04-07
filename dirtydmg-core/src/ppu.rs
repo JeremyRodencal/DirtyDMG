@@ -2,7 +2,7 @@ use std::prelude::v1::*;
 // use std::io::{Read, Write};
 use byteorder::{LittleEndian};
 use crate::bus::{BusRW};
-use crate::interrupt::InterruptStatus;
+use crate::interrupt::{InterruptStatus, InterruptStatusInterface};
 use crate::interface::ScanlineBuffer;
 
 /// Overall size of the ram block used for tile sets.

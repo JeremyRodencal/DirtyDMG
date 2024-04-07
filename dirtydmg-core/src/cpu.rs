@@ -2,7 +2,7 @@ use std::prelude::v1::*;
 use byteorder::{ByteOrder, LittleEndian};
 // use std::io::{Read, Write};
 use std::convert::{TryFrom};
-use crate::interrupt::InterruptStatus;
+use crate::interrupt::{InterruptStatus, InterruptStatusInterface};
 use crate::bus::{BusRW};
 
 ///Enumeration of usable registers on the system.
@@ -347,6 +347,9 @@ impl Cpu {
     fn update_interrupts(&mut self, bus: &mut impl BusRW, is: &mut InterruptStatus) -> bool
     {
         let mut started:bool = false;
+
+        // OPTIMIZE - dont check all ISRs every frame. Check for ANY isr every frame.
+        // Then drill down through all of these.
 
         // Check for interrupts if enabled.
         if is.is_vblank_active()

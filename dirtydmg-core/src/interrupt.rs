@@ -11,6 +11,198 @@ pub struct InterruptStatus {
     pub isrmask: u8,
 }
 
+pub enum IsrReg {
+    Isrreq,
+    Isrmask
+}
+
+pub trait InterruptStatusInterface
+{
+    fn request_vblank(&mut self);
+
+    /// Requests an lcdstat interrupt.
+    fn request_lcdstat(&mut self);
+
+    /// Requests a timer interrupt.
+    fn request_timer(&mut self);
+
+    /// Requests a serial interrupt.
+    fn request_serial(&mut self);
+
+    /// Requests a joypad interrupt.
+    fn request_joypad(&mut self);
+
+    /// Clears the vblank interrupt status.
+    fn clear_vblank(&mut self);
+
+    /// Clears the LCD status interrupt status.
+    fn clear_lcdstat(&mut self);
+
+    /// Clears the timer interrupt status.
+    fn clear_timer(&mut self);
+
+    /// Clears the interrupt status.
+    fn clear_serial(&mut self);
+
+    /// Clears the joypad status.
+    fn clear_joypad(&mut self);
+
+    /// Checks if the vblank interrupt is active
+    fn is_vblank_active(&self) -> bool;
+
+    /// Checks if the lcdstat interrupt is active
+    fn is_lcdstat_active(&self) -> bool;
+
+    /// Checks if the timer interrupt is active
+    fn is_timer_active(&self) -> bool;
+
+    /// Checks if the serial interrupt is active
+    fn is_serial_active(&self) -> bool;
+
+    /// Checks if the joypad interrupt is active
+    fn is_joypad_active(&self) -> bool;
+}
+
+impl <T> InterruptStatusInterface for T where T:InterruptStatusState
+{
+    /// Requests a vblank interrupt.
+    #[inline(always)]
+    fn request_vblank(&mut self){
+        self.write_reg(IsrReg::Isrreq, 
+            self.read_reg(IsrReg::Isrreq) | InterruptStatus::VBLANK_MASK);
+    }
+
+    /// Requests an lcdstat interrupt.
+    #[inline(always)]
+    fn request_lcdstat(&mut self){
+        self.write_reg(IsrReg::Isrreq, 
+            self.read_reg(IsrReg::Isrreq) | InterruptStatus::LCDSTAT_MASK);
+    }
+
+    /// Requests a timer interrupt.
+    #[inline(always)]
+    fn request_timer(&mut self){
+        self.write_reg(IsrReg::Isrreq, 
+            self.read_reg(IsrReg::Isrreq) | InterruptStatus::TIMER_MASK);
+    }
+
+    /// Requests a serial interrupt.
+    #[inline(always)]
+    fn request_serial(&mut self){
+        self.write_reg(IsrReg::Isrreq, 
+            self.read_reg(IsrReg::Isrreq) | InterruptStatus::SERIAL_MASK);
+    }
+
+    /// Requests a joypad interrupt.
+    #[inline(always)]
+    fn request_joypad(&mut self){
+        self.write_reg(IsrReg::Isrreq, 
+            self.read_reg(IsrReg::Isrreq) | InterruptStatus::JOYPAD_MASK);
+    }
+
+    /// Clears the vblank interrupt status.
+    #[inline(always)]
+    fn clear_vblank(&mut self){
+        self.write_reg(IsrReg::Isrreq,
+        self.read_reg(IsrReg::Isrreq) & !InterruptStatus::VBLANK_MASK);
+    }
+
+    /// Clears the LCD status interrupt status.
+    #[inline(always)]
+    fn clear_lcdstat(&mut self){
+        self.write_reg(IsrReg::Isrreq,
+        self.read_reg(IsrReg::Isrreq) & !InterruptStatus::LCDSTAT_MASK);
+    }
+
+    /// Clears the timer interrupt status.
+    #[inline(always)]
+    fn clear_timer(&mut self){
+        self.write_reg(IsrReg::Isrreq,
+        self.read_reg(IsrReg::Isrreq) & !InterruptStatus::TIMER_MASK);
+    }
+
+    /// Clears the interrupt status.
+    #[inline(always)]
+    fn clear_serial(&mut self){
+        self.write_reg(IsrReg::Isrreq,
+        self.read_reg(IsrReg::Isrreq) & !InterruptStatus::SERIAL_MASK);
+    }
+
+    /// Clears the joypad status.
+    #[inline(always)]
+    fn clear_joypad(&mut self) {
+        self.write_reg(IsrReg::Isrreq,
+        self.read_reg(IsrReg::Isrreq) & !InterruptStatus::JOYPAD_MASK);
+    }
+
+    /// Checks if the vblank interrupt is active
+    #[inline(always)]
+    fn is_vblank_active(&self) -> bool {
+        self.read_reg(IsrReg::Isrreq) &
+        self.read_reg(IsrReg::Isrmask) &
+        InterruptStatus::VBLANK_MASK != 0
+    }
+
+    /// Checks if the lcdstat interrupt is active
+    #[inline(always)]
+    fn is_lcdstat_active(&self) -> bool {
+        self.read_reg(IsrReg::Isrreq) &
+        self.read_reg(IsrReg::Isrmask) &
+        InterruptStatus::LCDSTAT_MASK != 0
+    }
+
+    /// Checks if the timer interrupt is active
+    #[inline(always)]
+    fn is_timer_active(&self) -> bool {
+        self.read_reg(IsrReg::Isrreq) &
+        self.read_reg(IsrReg::Isrmask) &
+        InterruptStatus::TIMER_MASK != 0
+    }
+
+    /// Checks if the serial interrupt is active
+    #[inline(always)]
+    fn is_serial_active(&self) -> bool {
+        self.read_reg(IsrReg::Isrreq) &
+        self.read_reg(IsrReg::Isrmask) &
+        InterruptStatus::SERIAL_MASK != 0
+    }
+
+    /// Checks if the joypad interrupt is active
+    #[inline(always)]
+    fn is_joypad_active(&self) -> bool {
+        self.read_reg(IsrReg::Isrreq) &
+        self.read_reg(IsrReg::Isrmask) &
+        InterruptStatus::JOYPAD_MASK != 0
+    }
+}
+
+pub trait InterruptStatusState {
+    fn read_reg(&self, reg:IsrReg) -> u8;
+    fn write_reg(&mut self, reg:IsrReg, value: u8);
+
+}
+
+impl InterruptStatusState for InterruptStatus
+{
+    #[inline(always)]
+    fn read_reg(&self, reg:IsrReg) -> u8
+    {
+        match reg {
+            IsrReg::Isrreq => self.isrreq,
+            IsrReg::Isrmask  => self.isrmask
+        }
+    }
+
+    #[inline(always)]
+    fn write_reg(&mut self, reg:IsrReg, value: u8)
+    {
+        match reg {
+            IsrReg::Isrreq => self.isrreq = value,
+            IsrReg::Isrmask => self.isrmask = value
+        }
+    }
+}
+
 impl InterruptStatus {
     const VBLANK_MASK:u8 =  0b1;
     const LCDSTAT_MASK:u8 = 0b10;
@@ -29,81 +221,6 @@ impl InterruptStatus {
             isrreq: 0,
             isrmask: 0,
         }
-    }
-
-    /// Requests a vblank interrupt.
-    pub fn request_vblank(&mut self){
-        self.isrreq |= InterruptStatus::VBLANK_MASK;
-    }
-
-    /// Requests an lcdstat interrupt.
-    pub fn request_lcdstat(&mut self){
-        self.isrreq |= InterruptStatus::LCDSTAT_MASK;
-    }
-
-    /// Requests a timer interrupt.
-    pub fn request_timer(&mut self){
-        self.isrreq |= InterruptStatus::TIMER_MASK;
-    }
-
-    /// Requests a serial interrupt.
-    pub fn request_serial(&mut self){
-        self.isrreq |= InterruptStatus::SERIAL_MASK;
-    }
-
-    /// Requests a joypad interrupt.
-    pub fn request_joypad(&mut self){
-        self.isrreq |= InterruptStatus::JOYPAD_MASK;
-    }
-
-    /// Clears the vblank interrupt status.
-    pub fn clear_vblank(&mut self){
-        self.isrreq &= !InterruptStatus::VBLANK_MASK;
-    }
-
-    /// Clears the LCD status interrupt status.
-    pub fn clear_lcdstat(&mut self){
-        self.isrreq &= !InterruptStatus::LCDSTAT_MASK;
-    }
-
-    /// Clears the timer interrupt status.
-    pub fn clear_timer(&mut self){
-        self.isrreq &= !InterruptStatus::TIMER_MASK;
-    }
-
-    /// Clears the interrupt status.
-    pub fn clear_serial(&mut self){
-        self.isrreq &= !InterruptStatus::SERIAL_MASK;
-    }
-
-    /// Clears the joypad status.
-    pub fn clear_joypad(&mut self) {
-        self.isrreq = !InterruptStatus::JOYPAD_MASK;
-    }
-
-    /// Checks if the vblank interrupt is active
-    pub fn is_vblank_active(&self) -> bool {
-        self.isrreq & self.isrmask & InterruptStatus::VBLANK_MASK > 0
-    }
-
-    /// Checks if the lcdstat interrupt is active
-    pub fn is_lcdstat_active(&self) -> bool {
-        self.isrreq & self.isrmask & InterruptStatus::LCDSTAT_MASK > 0
-    }
-
-    /// Checks if the timer interrupt is active
-    pub fn is_timer_active(&self) -> bool {
-        self.isrreq & self.isrmask & InterruptStatus::TIMER_MASK > 0
-    }
-
-    /// Checks if the serial interrupt is active
-    pub fn is_serial_active(&self) -> bool {
-        self.isrreq & self.isrmask & InterruptStatus::SERIAL_MASK > 0
-    }
-
-    /// Checks if the joypad interrupt is active
-    pub fn is_joypad_active(&self) -> bool {
-        self.isrreq & self.isrmask & InterruptStatus::JOYPAD_MASK > 0
     }
 
     // pub fn serialize<T>(&self, writer: &mut T)

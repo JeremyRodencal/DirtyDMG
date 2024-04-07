@@ -1,6 +1,6 @@
 use std::prelude::v1::*;
 use crate::bus::BusRW;
-use crate::interrupt::InterruptStatus;
+use crate::interrupt::{InterruptStatusInterface};
 // use std::io::{Write, Read};
 use byteorder::LittleEndian;
 
@@ -8,6 +8,31 @@ const DIV_REG_ADDR:usize  = 0xFF04;
 const TIMA_REG_ADDR:usize = 0xFF05;
 const TMA_REG_ADDR:usize  = 0xFF06;
 const TAC_REG_ADDR:usize  = 0xFF07;
+
+/// Enumeration of timer registers to read or write.
+pub enum TimerReg
+{
+    Div,
+    Tima,
+    Tma,
+    Tac,
+}
+
+pub trait TimerUnitState
+{
+    fn write_reg(&mut self, reg: TimerReg, value: u8);
+    fn read_reg(&self, reg: TimerReg) -> u8;
+
+    fn read_ticks_per_inc(&self) -> u16;
+    fn write_ticks_per_inc(&mut self, value:u16);
+    fn read_enabled(&self) -> bool;
+    fn write_enabled(&mut self, value:bool);
+
+    fn read_tima_inc_counter(&self) -> u16;
+    fn write_tima_inc_counter(&mut self, value:u16);
+    fn read_div_inc_counter(&self) -> u16;
+    fn write_div_inc_counter(&mut self, value:u16);
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TimerUnit {
@@ -26,6 +51,123 @@ pub struct TimerUnit {
     div_inc_counter: u16,
 }
 
+pub trait TimerUnitUpdate<T> {
+    fn update(&mut self, cpu_ticks:u16);
+}
+
+impl <T> TimerUnitUpdate<T> for T where 
+    T:TimerUnitState + InterruptStatusInterface{
+    fn update(&mut self, cpu_ticks:u16) {
+        // Update div counter 
+        // TODO account for stop instruction.
+        let mut div_inc_counter = self.read_reg(TimerReg::Div) as u16;
+        div_inc_counter += cpu_ticks;
+        if div_inc_counter >= TimerUnit::TICKS_PER_DIV {
+            let ticks = div_inc_counter / TimerUnit::TICKS_PER_DIV;
+            self.write_reg(TimerReg::Div,
+                self.read_reg(TimerReg::Div).wrapping_add(ticks as u8));
+            div_inc_counter %= TimerUnit::TICKS_PER_DIV;
+        }
+        self.write_div_inc_counter(div_inc_counter);
+
+        if self.read_enabled(){
+            // Update the tima counter
+            // TODO account for stop instruction.
+            let mut tima_inc_counter = self.read_tima_inc_counter();
+            tima_inc_counter += cpu_ticks;
+            let ticks_per_inc = self.read_ticks_per_inc();
+            if tima_inc_counter >= ticks_per_inc {
+                let ticks = tima_inc_counter / ticks_per_inc;
+                tima_inc_counter %= ticks_per_inc;
+
+                // If we are wrapping
+                let mut tima = self.read_reg(TimerReg::Tima) as u16;
+                tima += ticks;
+                if tima >= 256 {
+                    tima = tima - 256 + self.read_reg(TimerReg::Tma) as u16;
+                    self.request_timer();
+                }
+                self.write_reg(TimerReg::Tima, tima as u8);
+            }
+            self.write_tima_inc_counter(tima_inc_counter);
+        }
+    }
+}
+
+impl TimerUnitState for TimerUnit
+{
+    #[inline(always)]
+    fn write_reg(&mut self, reg: TimerReg, value: u8)
+    {
+        match reg {
+            TimerReg::Div => self.div = value,
+            TimerReg::Tima => self.tima = value,
+            TimerReg::Tma => self.tma = value,
+            TimerReg::Tac => self.tac = value
+        }
+    }
+
+    #[inline(always)]
+    fn read_reg(&self, reg: TimerReg) -> u8
+    {
+        match reg {
+            TimerReg::Div => self.div,
+            TimerReg::Tima => self.tima,
+            TimerReg::Tma => self.tma,
+            TimerReg::Tac => self.tac
+        }
+    }
+
+    #[inline(always)]
+    fn read_ticks_per_inc(&self) -> u16
+    {
+        self.ticks_per_inc
+    }
+
+    #[inline(always)]
+    fn write_ticks_per_inc(&mut self, value:u16)
+    {
+        self.ticks_per_inc = value
+    }
+
+    #[inline(always)]
+    fn read_enabled(&self) -> bool
+    {
+        self.enabled
+    }
+
+    #[inline(always)]
+    fn write_enabled(&mut self, value:bool)
+    {
+        self.enabled = value
+    }
+
+    #[inline(always)]
+    fn read_tima_inc_counter(&self) -> u16
+    {
+        self.tima_inc_counter
+    }
+
+    #[inline(always)]
+    fn write_tima_inc_counter(&mut self, value:u16)
+    {
+        self.tima_inc_counter = value
+    }
+
+    #[inline(always)]
+    fn read_div_inc_counter(&self) -> u16
+    {
+        self.div_inc_counter
+    }
+
+    #[inline(always)]
+    fn write_div_inc_counter(&mut self, value:u16)
+    {
+        self.div_inc_counter = value
+    }
+
+}
+
 impl TimerUnit {
     const TICKS_PER_DIV:u16 = 256;
 
@@ -39,35 +181,6 @@ impl TimerUnit {
             enabled: false,
             tima_inc_counter: 0,
             div_inc_counter: 0
-        }
-    }
-
-    pub fn update(&mut self, cpu_ticks:u16 , is:&mut InterruptStatus) {
-        // Update div counter 
-        // TODO account for stop instruction.
-        self.div_inc_counter += cpu_ticks;
-        if self.div_inc_counter >= TimerUnit::TICKS_PER_DIV {
-            let ticks = self.div_inc_counter / TimerUnit::TICKS_PER_DIV;
-            self.div = self.div.wrapping_add(ticks as u8);
-            self.div_inc_counter %= TimerUnit::TICKS_PER_DIV;
-        }
-
-        if self.enabled{
-            // Update the tima counter
-            // TODO account for stop instruction.
-            self.tima_inc_counter += cpu_ticks;
-            if self.tima_inc_counter >= self.ticks_per_inc {
-                let ticks = self.tima_inc_counter / self.ticks_per_inc;
-                self.tima_inc_counter %= self.ticks_per_inc;
-
-                // If we are wrapping
-                if ticks + self.tima as u16 >= 256 {
-                    self.tima = self.tima.wrapping_add(ticks as u8) + self.tma;
-                    is.request_timer();
-                } else {
-                    self.tima += ticks as u8;
-                }
-            }
         }
     }
 
