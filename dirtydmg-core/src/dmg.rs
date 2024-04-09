@@ -4,7 +4,7 @@ use crate::bus::BusRW;
 use crate::interrupt::{InterruptStatus, InterruptStatusState, InterruptStatusInterface};
 use crate::cartrige::{Cartrige};
 use crate::ppu::{PPU};
-use crate::serial::{SerialUnit};
+use crate::serial::{SerialUnit, SerialUnitState, SerialReg, SerialUnitInterface};
 use crate::timer::{TimerUnit, TimerUnitState, TimerReg, TimerUnitUpdate};
 use crate::input::{Gamepad, Button};
 use crate::sound::Apu;
@@ -21,7 +21,7 @@ pub struct Dmg<'a>{
     isr: UnsafeCell<InterruptStatus>,
     cart: UnsafeCell<Cartrige<'a>>,
     pub ppu: UnsafeCell<PPU>,
-    stu: UnsafeCell<SerialUnit>,
+    stu: SerialUnit,
     tu: TimerUnit,
     gamepad: UnsafeCell<Gamepad>,
     pub apu: UnsafeCell<Apu>,
@@ -145,6 +145,38 @@ impl <'a> TimerUnitState for Dmg<'a>
     }
 }
 
+impl <'a> SerialUnitState for Dmg<'a> {
+    #[inline(always)]
+    fn read_reg(&self, reg:SerialReg) -> u8 {
+        self.stu.read_reg(reg)
+    }
+
+    #[inline(always)]
+    fn write_reg(&mut self, reg:SerialReg, value:u8) {
+        self.stu.write_reg(reg, value);
+    }
+
+    #[inline(always)]
+    fn read_output(&self) -> Option<u8> {
+        self.stu.read_output()
+    }
+
+    #[inline(always)]
+    fn write_output(&mut self, value:Option<u8>) {
+        self.stu.write_output(value);
+    }
+
+    #[inline(always)]
+    fn read_cycle_count(&self) -> u32 {
+        self.stu.read_cycle_count()
+    }
+
+    #[inline(always)]
+    fn write_cycle_count(&mut self, value:u32) {
+        self.stu.write_cycle_count(value);
+    }
+}
+
 
 impl <'a> Dmg<'a> {
 
@@ -155,8 +187,6 @@ impl <'a> Dmg<'a> {
         let isr = UnsafeCell::new(InterruptStatus::new());
         let cart = UnsafeCell::new(Cartrige::new(cart_ram, cart_rom));
         let ppu = UnsafeCell::new(PPU::new());
-        let stu = UnsafeCell::new(SerialUnit::new());
-        let tu = UnsafeCell::new(TimerUnit::new());
         let gamepad =  UnsafeCell::new(Gamepad::new());
         let apu = UnsafeCell::new(Apu::new());
 
@@ -176,7 +206,7 @@ impl <'a> Dmg<'a> {
             isr,
             cart,
             ppu,
-            stu,
+            stu: SerialUnit::new(),
             tu: TimerUnit::new(),
             gamepad,
             apu,
@@ -207,8 +237,7 @@ impl <'a> Dmg<'a> {
             let cycles = cpu.update(self);
             cpu.handle_interrupts(self, &mut *isr);
             (*self.ppu.get()).execute_ticks(cycles as u16 * 4, self, &mut *isr);
-            let stu = self.stu.get_mut();
-            stu.update(cycles as u32, &mut *isr);
+            <Self as SerialUnitInterface>::update(self, cycles as u32);
             // todo commented for nostd
             // if let Some(x) = stu.get_output() {
             //     print!("{} ", x as char);

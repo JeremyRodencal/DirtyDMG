@@ -272,58 +272,117 @@ impl BusRW for TimerUnit {
 #[cfg(test)]
 mod test{
     use super::*;
-    use crate::interrupt::InterruptStatus;
+    use crate::interrupt::{InterruptStatus, InterruptStatusState};
+    use crate::timer::TimerUnitUpdate;
 
-    fn get_test_pack() -> (TimerUnit, InterruptStatus){
-        let tu = TimerUnit::new();
-        let mut is = InterruptStatus::new();
-        is.isrmask = 0xFF;
-        (tu, is)
+    struct TestPack {
+        tu: TimerUnit,
+        is: InterruptStatus
+    }
+    impl InterruptStatusState for TestPack
+    {
+        fn read_reg(&self, reg:crate::interrupt::IsrReg) -> u8 {
+            self.is.read_reg(reg)
+        }
+    
+        fn write_reg(&mut self, reg:crate::interrupt::IsrReg, value: u8) {
+            self.is.write_reg(reg, value);
+        }
+    }
+    impl TimerUnitState for TestPack {
+        fn write_reg(&mut self, reg: TimerReg, value: u8) {
+            self.tu.write_reg(reg, value)
+        }
+    
+        fn read_reg(&self, reg: TimerReg) -> u8 {
+            self.tu.read_reg(reg)
+        }
+    
+        fn read_ticks_per_inc(&self) -> u16 {
+            self.tu.read_ticks_per_inc()
+        }
+    
+        fn write_ticks_per_inc(&mut self, value:u16) {
+            self.tu.write_ticks_per_inc(value)
+        }
+    
+        fn read_enabled(&self) -> bool {
+            self.tu.read_enabled()
+        }
+    
+        fn write_enabled(&mut self, value:bool) {
+            self.tu.write_enabled(value)
+        }
+    
+        fn read_tima_inc_counter(&self) -> u16 {
+            self.tu.read_tima_inc_counter()
+        }
+    
+        fn write_tima_inc_counter(&mut self, value:u16) {
+            self.tu.write_tima_inc_counter(value)
+        }
+    
+        fn read_div_inc_counter(&self) -> u16 {
+            self.tu.read_div_inc_counter()
+        }
+    
+        fn write_div_inc_counter(&mut self, value:u16) {
+            self.tu.write_div_inc_counter(value);
+        }
+    }
+
+    fn get_test_pack() -> TestPack{
+        let mut tp = TestPack{
+            tu: TimerUnit::new(),
+            is: InterruptStatus::new()
+        };
+        tp.is.isrmask = 0xFF;
+        tp
     }
 
     #[test]
     fn timer_no_tick_until_enabled() {
-        let (mut tu, mut is) = get_test_pack();
+        let mut tp = get_test_pack();
 
-        tu.bus_write8(super::TAC_REG_ADDR, 0x03);
-        tu.update(4, &mut is);
-        assert_eq!(tu.tima_inc_counter, 0);
+        tp.tu.bus_write8(super::TAC_REG_ADDR, 0x03);
+        tp.update(4);
+        assert_eq!(tp.tu.tima_inc_counter, 0);
 
-        tu.bus_write8(super::TAC_REG_ADDR, 0x5);
-        tu.update(4, &mut is);
-        assert_eq!(tu.tima_inc_counter, 4);
+        tp.tu.bus_write8(super::TAC_REG_ADDR, 0x5);
+        tp.update(4);
+        assert_eq!(tp.tu.tima_inc_counter, 4);
     }
 
     #[test]
     fn timer_tick_at_correct_freq() {
-        let (mut tu, mut is) = get_test_pack();
-        tu.bus_write8(super::TAC_REG_ADDR, 0b101);
+        let mut tp = get_test_pack();
+        tp.tu.bus_write8(super::TAC_REG_ADDR, 0b101);
 
-        tu.update(15, &mut is);
-        assert_eq!(tu.tima, 0);
-        tu.update(1, &mut is);
-        assert_eq!(tu.tima, 1);
+        tp.update(15,);
+        assert_eq!(tp.tu.tima, 0);
+        tp.update(1,);
+        assert_eq!(tp.tu.tima, 1);
     }
 
     #[test]
     fn timer_reset_to_tma(){
-        let (mut tu, mut is) = get_test_pack();
-        tu.bus_write8(super::TAC_REG_ADDR, 0b100);
+        let mut tp = get_test_pack();
+        tp.tu.bus_write8(super::TAC_REG_ADDR, 0b100);
         let tma = 0x23;
-        tu.bus_write8(super::TMA_REG_ADDR, tma);
+        tp.tu.bus_write8(super::TMA_REG_ADDR, tma);
 
         for _ in 0..255{
-            tu.update(1024, &mut is);
+            tp.update(1024);
         }
-        assert_eq!(tu.bus_read8(super::TIMA_REG_ADDR), 255);
+        assert_eq!(tp.tu.bus_read8(super::TIMA_REG_ADDR), 255);
 
         // Enough here to tick twice, should wrap tick into tma.
-        tu.update(2049, &mut is);
-        assert_eq!(tu.tima, tma+1);
+        tp.update(2049);
+        assert_eq!(tp.tu.tima, tma+1);
 
         // Partial tick of 1023 should cause update due to one extra tick.
-        tu.update(1023, &mut is);
-        assert_eq!(tu.tima, tma+2);
+        tp.update(1023);
+        assert_eq!(tp.tu.tima, tma+2);
     }
 }
 
