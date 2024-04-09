@@ -352,39 +352,42 @@ impl Cpu {
         // Then drill down through all of these.
 
         // Check for interrupts if enabled.
-        if is.is_vblank_active()
+        if(is.is_isr_pending())
         {
-            if self.start_isr(bus, Cpu::VBLANK_ISR_ADDR){
-                started = true;
-                is.clear_vblank();
+            if is.is_vblank_active()
+            {
+                if self.start_isr(bus, Cpu::VBLANK_ISR_ADDR){
+                    started = true;
+                    is.clear_vblank();
+                }
             }
-        }
-        else if is.is_lcdstat_active()
-        {
-            if self.start_isr(bus, Cpu::LCD_ISR_ADDR){
-                started = true;
-                is.clear_lcdstat();
+            else if is.is_lcdstat_active()
+            {
+                if self.start_isr(bus, Cpu::LCD_ISR_ADDR){
+                    started = true;
+                    is.clear_lcdstat();
+                }
             }
-        }
-        else if is.is_timer_active()
-        {
-            if self.start_isr(bus, Cpu::TIMER_ISR_ADDR){
-                started = true;
-                is.clear_timer();
+            else if is.is_timer_active()
+            {
+                if self.start_isr(bus, Cpu::TIMER_ISR_ADDR){
+                    started = true;
+                    is.clear_timer();
+                }
             }
-        }
-        else if is.is_serial_active()
-        {
-            if self.start_isr(bus, Cpu::SERIAL_ISR_ADDR){
-                started = true;
-                is.clear_serial();
+            else if is.is_serial_active()
+            {
+                if self.start_isr(bus, Cpu::SERIAL_ISR_ADDR){
+                    started = true;
+                    is.clear_serial();
+                }
             }
-        }
-        else if is.is_joypad_active()
-        {
-            if self.start_isr(bus, Cpu::JOYPAD_ISR_ADDR){
-                started = true;
-                is.clear_joypad();
+            else if is.is_joypad_active()
+            {
+                if self.start_isr(bus, Cpu::JOYPAD_ISR_ADDR){
+                    started = true;
+                    is.clear_joypad();
+                }
             }
         }
 

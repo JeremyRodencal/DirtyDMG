@@ -61,6 +61,9 @@ pub trait InterruptStatusInterface
 
     /// Checks if the joypad interrupt is active
     fn is_joypad_active(&self) -> bool;
+
+    /// Check if any ISR is pending
+    fn is_isr_pending(&self) -> bool;
 }
 
 impl <T> InterruptStatusInterface for T where T:InterruptStatusState
@@ -174,6 +177,14 @@ impl <T> InterruptStatusInterface for T where T:InterruptStatusState
         self.read_reg(IsrReg::Isrmask) &
         InterruptStatus::JOYPAD_MASK != 0
     }
+
+    /// Checks if any isr is pending.
+    #[inline(always)]
+    fn is_isr_pending(&self) -> bool{
+        self.read_reg(IsrReg::Isrreq) &
+        self.read_reg(IsrReg::Isrmask) != 0
+    }
+
 }
 
 pub trait InterruptStatusState {
