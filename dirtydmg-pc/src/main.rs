@@ -286,7 +286,7 @@ fn main() {
         }
         dmg.update();
 
-        if let Some((left, right)) = dmg.apu.get_mut().get_sample() {
+        if let Some((left, right)) = dmg.apu.get_sample() {
             buf.push(left);
             buf.push(right);
             if buf.len() >= 512 {
