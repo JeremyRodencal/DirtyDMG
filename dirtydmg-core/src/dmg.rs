@@ -3,7 +3,7 @@ use crate::ram::Ram;
 use crate::bus::BusRW;
 use crate::interrupt::{InterruptStatus, InterruptStatusState, InterruptStatusInterface};
 use crate::cartrige::{Cartrige};
-use crate::ppu::{PPU};
+use crate::ppu::{OamDma, OamDmaInterface, OamDmaState, OamWrite, OAM_DMA_REGISTER_ADDRESS, PPU};
 use crate::serial::{SerialUnit, SerialUnitState, SerialReg, SerialUnitInterface};
 use crate::timer::{TimerUnit, TimerUnitState, TimerReg, TimerUnitUpdate};
 use crate::input::{Gamepad, Button};
@@ -20,11 +20,48 @@ pub struct Dmg<'a>{
     ram: Ram<0x2000>,
     isr: UnsafeCell<InterruptStatus>,
     cart: UnsafeCell<Cartrige<'a>>,
-    pub ppu: UnsafeCell<PPU>,
+    pub ppu: PPU,
     stu: SerialUnit,
     tu: TimerUnit,
     gamepad: Gamepad,
     pub apu: Apu,
+    dma: OamDma
+}
+
+impl <'a> OamWrite for Dmg<'a>
+{
+    #[inline(always)]
+    fn write_oam(&mut self, index: u8, value: u8) {
+        self.ppu.write_oam(index, value);
+    }
+}
+
+impl <'a> OamDmaState for Dmg<'a>
+{
+    #[inline(always)]
+    fn read_ticks(&self) -> u8 {
+        self.dma.read_ticks()
+    }
+
+    #[inline(always)]
+    fn write_ticks(&mut self, value:u8) {
+        self.dma.write_ticks(value);
+    }
+
+    #[inline(always)]
+    fn read_src(&self) -> u16 {
+        self.dma.read_src()
+    }
+
+    #[inline(always)]
+    fn write_src(&mut self, value:u16) {
+        self.dma.write_src(value);
+    }
+
+    #[inline(always)]
+    fn is_dma_active(&self) -> bool {
+        self.dma.is_dma_active()
+    }
 }
 
 impl <'a> BusRW for Dmg<'a>
@@ -33,16 +70,18 @@ impl <'a> BusRW for Dmg<'a>
         unsafe{
             match addr {
                 0x0000..=0x7FFF => {(*self.cart.get()).bus_write8(addr, value)}
-                0x8000..=0x9FFF => {(*self.ppu.get()).bus_write8(addr, value)}
+                0x8000..=0x9FFF => {self.ppu.bus_write8(addr, value)}
                 0xA000..=0xBFFF => {(*self.cart.get()).bus_write8(addr, value)}
                 0xC000..=0xDFFF => {self.ram.bus_write8(addr, value)}
-                0xFE00..=0xFE9F => {(*self.ppu.get()).bus_write8(addr, value)}
+                0xFE00..=0xFE9F => {self.ppu.bus_write8(addr, value)}
                 0xFF00..=0xFF00 => {self.gamepad.bus_write8(addr, value)}
                 //bus.add_item(BusItem::new(0xFF01, 0xFF02, stu.clone()));
                 0xFF04..=0xFF07 => {self.tu.bus_write8(addr, value)}
                 0xFF0F..=0xFF0F => {(*self.isr.get()).bus_write8(addr, value)}
                 0xFF10..=0xFF3F => {self.apu.bus_write8(addr, value)}
-                0xFF40..=0xFF4B => {(*self.ppu.get()).bus_write8(addr, value)}
+                0xFF40..=0xFF45 => {self.ppu.bus_write8(addr, value)}
+                OAM_DMA_REGISTER_ADDRESS => {self.dma_start(value)}
+                0xFF47..=0xFF4B => {self.ppu.bus_write8(addr, value)}
                 0xFF80..=0xFFFE => {self.zero_page.bus_write8(addr, value)}
                 0xFFFF..=0xFFFF => {(*self.isr.get()).bus_write8(addr, value)}
                 _ => {}
@@ -54,16 +93,18 @@ impl <'a> BusRW for Dmg<'a>
         unsafe{
             match addr {
                 0x0000..=0x7FFF => {(*self.cart.get()).bus_read8(addr)}
-                0x8000..=0x9FFF => {(*self.ppu.get()).bus_read8(addr)}
+                0x8000..=0x9FFF => {self.ppu.bus_read8(addr)}
                 0xA000..=0xBFFF => {(*self.cart.get()).bus_read8(addr)}
                 0xC000..=0xDFFF => {self.ram.bus_read8(addr)}
-                0xFE00..=0xFE9F => {(*self.ppu.get()).bus_read8(addr)}
+                0xFE00..=0xFE9F => {self.ppu.bus_read8(addr)}
                 0xFF00..=0xFF00 => {self.gamepad.bus_read8(addr)}
                 //bus.add_item(BusItem::new(0xFF01, 0xFF02, stu.clone()));
                 0xFF04..=0xFF07 => {self.tu.bus_read8(addr)}
                 0xFF0F..=0xFF0F => {(*self.isr.get()).bus_read8(addr)}
                 0xFF10..=0xFF3F => {self.apu.bus_read8(addr)}
-                0xFF40..=0xFF4B => {(*self.ppu.get()).bus_read8(addr)}
+                0xFF40..=0xFF45 => {self.ppu.bus_read8(addr)}
+                OAM_DMA_REGISTER_ADDRESS => {(self.dma.read_src()>>8) as u8}
+                0xFF47..=0xFF4B => {self.ppu.bus_read8(addr)}
                 0xFF80..=0xFFFE => {self.zero_page.bus_read8(addr)}
                 0xFFFF..=0xFFFF => {(*self.isr.get()).bus_read8(addr)}
                 _ => {0xFF}
@@ -184,7 +225,6 @@ impl <'a> Dmg<'a> {
         // components that will live on the bus
         let isr = UnsafeCell::new(InterruptStatus::new());
         let cart = UnsafeCell::new(Cartrige::new(cart_ram, cart_rom));
-        let ppu = UnsafeCell::new(PPU::new());
 
         let mut cpu = Cpu::new();
         cpu.reg.a = 0x01;
@@ -201,11 +241,12 @@ impl <'a> Dmg<'a> {
             ram: Ram::<0x2000>::new(0xC000),
             isr,
             cart,
-            ppu,
+            ppu: PPU::new(),
             stu: SerialUnit::new(),
             tu: TimerUnit::new(),
             gamepad: Gamepad::new(),
-            apu: Apu::new()
+            apu: Apu::new(),
+            dma: OamDma::new()
         }
     }
 
@@ -232,7 +273,8 @@ impl <'a> Dmg<'a> {
             let isr = self.isr.get();
             let cycles = cpu.update(self);
             cpu.handle_interrupts(self, &mut *isr);
-            (*self.ppu.get()).execute_ticks(cycles as u16 * 4, self, &mut *isr);
+            self.oam_dma_update(cycles as u16 * 4);
+            self.ppu.execute_ticks(cycles as u16 * 4, &mut *isr, &self.dma);
             <Self as SerialUnitInterface>::update(self, cycles as u32);
             // todo commented for nostd
             // if let Some(x) = stu.get_output() {

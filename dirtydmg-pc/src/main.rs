@@ -296,8 +296,8 @@ fn main() {
         }
 
         // if there is a pending line to draw
-        if dmg.ppu.get_mut().line_pending {
-            let mut ppu = dmg.ppu.get_mut();
+        if dmg.ppu.line_pending {
+            let mut ppu = &mut dmg.ppu;
             let y = ppu.line_y - 1;
             ppu.line_pending = false;
             surface_buffer.draw_line(&ppu.line_buffer, y as i32);

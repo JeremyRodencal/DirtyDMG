@@ -59,12 +59,118 @@ const LYC_ADDRES:usize = 0xFF45;
 const WY_ADDRESS:usize = 0xFF4A;
 const WX_ADDRESS:usize = 0xFF4B;
 
-const OAM_DMA_REGISTER_ADDRESS:usize = 0xFF46;
+pub const OAM_DMA_REGISTER_ADDRESS:usize = 0xFF46;
 
 // Palette registers
 const BG_PALETTE_ADDRESS:usize = 0xFF47;
 const OBJ_PALETTE1_ADDRESS:usize = 0xFF48;
 const OBJ_PALETTE2_ADDRESS:usize = 0xFF49;
+
+pub trait OamWrite
+{
+    fn write_oam(&mut self, index: u8, value: u8);
+}
+
+pub struct OamDma
+{
+    ticks: u8,
+    src: u16,
+}
+
+impl OamDma
+{
+    pub fn new() -> OamDma
+    {
+        OamDma{ticks: 0, src: 0}
+    }
+}
+
+pub trait OamDmaState
+{
+    fn read_ticks(&self) -> u8;
+
+    fn write_ticks(&mut self, value:u8);
+
+    fn read_src(&self) -> u16;
+
+    fn write_src(&mut self, value:u16);
+
+    fn is_dma_active(&self) -> bool;
+}
+
+impl OamDmaState for OamDma
+{
+    #[inline(always)]
+    fn read_ticks(&self) -> u8
+    {
+        self.ticks
+    }
+
+    #[inline(always)]
+    fn write_ticks(&mut self, value:u8)
+    {
+        self.ticks = value;
+    }
+
+    #[inline(always)]
+    fn read_src(&self) -> u16
+    {
+        self.src
+    }
+
+    #[inline(always)]
+    fn write_src(&mut self, value:u16)
+    {
+        self.src = value;
+    }
+
+    #[inline(always)]
+    fn is_dma_active(&self) -> bool {
+        self.read_ticks() != 0
+    }
+
+}
+
+pub trait OamDmaInterface
+{
+    fn oam_dma_update(&mut self, ticks:u16);
+
+    fn dma_start(&mut self, value:u8);
+}
+
+impl <T> OamDmaInterface for T where T:OamDmaState + BusRW + OamWrite
+{
+    fn oam_dma_update(&mut self, ticks:u16) {
+        let dma_ticks = self.read_ticks();
+
+        // If there is a DMA transfer in progress
+        if dma_ticks > 0 {
+            // If the transfer was just initiated.
+            if dma_ticks == PPU::OAM_DMA_TRANSFER_TICKS{
+                let address = self.read_src() as usize;
+                for x in 0..OAM_RAM_SIZE as u8{
+                    let value = self.bus_read8(address + x as usize);
+                    self.write_oam(x, value);
+                }
+            }
+            // Update the number of remaining DMA ticks.
+            if dma_ticks as u16 > ticks{
+                self.write_ticks(dma_ticks - (ticks as u8))
+            } else {
+                self.write_ticks(0);
+            }
+        }
+    }
+
+    /// # Stage a DMA transfer
+    /// 
+    /// The actual transfer will not be executed until the next set of PPU
+    /// updates.
+    fn dma_start(&mut self, target: u8) {
+        self.write_src((target as u16) << 8);
+        self.write_ticks(PPU::OAM_DMA_TRANSFER_TICKS);
+    }
+}
 
 #[derive(PartialEq, Debug)]
 struct LcdStatTracking
@@ -312,14 +418,30 @@ pub struct PPU {
     obj_palette1: Palette,
     obj_palette2: Palette,
 
-    // OAM DMA
-    oam_dma_ticks: u8,
-    oam_dma_src: u16,
-
     // Misc State tracking.
     tick_counter: u16,
     pub line_buffer: ScanlineBuffer,
-    pub line_pending: bool
+    pub line_pending: bool,
+    dma_active: bool
+}
+
+impl OamWrite for PPU {
+    fn write_oam(&mut self, index:u8, value:u8) {
+        let sprite_index = (index / OAM_SPRITE_SIZE as u8) as usize;
+        let field = index & 0b11;
+
+        // Update the sprite attributes
+        match field {
+            0 => {self.sprites[sprite_index].ypos = value;},
+            1 => {self.sprites[sprite_index].xpos = value;},
+            2 => {self.sprites[sprite_index].tile = value;},
+            3 => {self.sprites[sprite_index].set_attrib_byte(value);},
+            _ => {}
+        }
+
+        // Save the raw sprite data.
+        self.sprite_data[index as usize] = value;
+    }
 }
 
 impl PPU {
@@ -346,28 +468,6 @@ impl PPU {
     const LCD_LINE_VBLANK_START: u8 = 144;
     const LCD_LINE_VBLANK_END: u8 = 153;
     const LCD_WIDTH: u8 = 160;
-
-    /// Checks if a DMA transfer is currently executing.
-    fn dma_active(&self) -> bool{
-        self.oam_dma_ticks != 0
-    }
-
-    fn update_dma(&mut self, ticks:u16, bus:&mut impl BusRW){
-        // If there is a DMA transfer in progress
-        if self.oam_dma_ticks > 0 {
-            // If the transfer was just initiated.
-            if self.oam_dma_ticks == PPU::OAM_DMA_TRANSFER_TICKS{
-                self.dma_transfer(bus);
-            }
-
-            // Update the number of remaining DMA ticks.
-            if self.oam_dma_ticks as u16 > ticks{
-                self.oam_dma_ticks -= ticks as u8;
-            } else {
-                self.oam_dma_ticks = 0;
-            }
-        }
-    }
 
     /// Computes the correct tileset index for a given map value.
     fn calc_tileset_index(&self, tiledata: u8) -> usize{
@@ -571,8 +671,8 @@ impl PPU {
     }
 
     /// # Executes the specified number of clock ticks.
-    pub fn execute_ticks(&mut self, ticks:u16, bus:&mut impl BusRW, is: &mut InterruptStatus){
-        self.update_dma(ticks, bus);
+    pub fn execute_ticks(&mut self, ticks:u16, is: &mut InterruptStatus, dma: &OamDma){
+        self.dma_active = dma.is_dma_active();
 
         // TODO this is really, Really, REALLY wildly inacurate.
         if self.lcd_enabled{
@@ -690,11 +790,10 @@ impl PPU {
             bg_palette: Palette::new(),
             obj_palette1: Palette::new(),
             obj_palette2: Palette::new(),
-            oam_dma_src: 0,
-            oam_dma_ticks: 0,
             tick_counter: 0,
             line_buffer: ScanlineBuffer::new(),
             line_pending: false,
+            dma_active: false
         };
         // Setup the screen into a post bootrom state.
         ppu.lcdc_write(
@@ -802,29 +901,6 @@ impl PPU {
         value <<= 2;
         value |= self.mode as u8;
         value
-    }
-
-    /// # Stage a DMA transfer
-    /// 
-    /// The actual transfer will not be executed until the next set of PPU
-    /// updates.
-    fn dma_start(&mut self, target: u8) {
-        self.oam_dma_src = (target as u16) << 8;
-        self.oam_dma_ticks = PPU::OAM_DMA_TRANSFER_TICKS;
-    }
-
-    /// #Executes the DMA memory transfer.
-    /// 
-    /// This is not done tick by tick, but in one large operation. It should 
-    /// not have any negative effects, since the source area and target area
-    /// will be blocked during the transfer.
-    fn dma_transfer(&mut self, bus:&mut impl BusRW){
-        let address = self.oam_dma_src as usize;
-        for x in 0..OAM_RAM_SIZE{
-            self.sprite_write(
-                bus.bus_read8(address + x), 
-                OAM_START_ADDRESS + x);
-        }
     }
 
     // /// # Serialize PPU state into a writer
@@ -987,7 +1063,7 @@ impl BusRW for PPU{
             // Object attribute memory read
             OAM_START_ADDRESS..=OAM_END_ADDRESS => {
                 // If a DMA transfer is active, 
-                if self.dma_active() {
+                if self.dma_active {
                     0xFF
                 }
                 // DMA is not active, normal operation.
@@ -1008,7 +1084,6 @@ impl BusRW for PPU{
             BG_PALETTE_ADDRESS => {self.bg_palette.raw}
             OBJ_PALETTE1_ADDRESS => {self.obj_palette1.raw}
             OBJ_PALETTE2_ADDRESS => {self.obj_palette2.raw}
-            OAM_DMA_REGISTER_ADDRESS => {(self.oam_dma_src>>8) as u8}
 
             // Unknown read address.
             _ => {
@@ -1033,7 +1108,7 @@ impl BusRW for PPU{
             // OAM memory write.
             OAM_START_ADDRESS..=OAM_END_ADDRESS => {
                 // Cannot write if DMA is active.
-                if self.dma_active() == false{
+                if self.dma_active == false{
                     self.sprite_write(value, addr);
                 }
             }
@@ -1058,7 +1133,6 @@ impl BusRW for PPU{
             BG_PALETTE_ADDRESS => {self.bg_palette.update(value);}
             OBJ_PALETTE1_ADDRESS => {self.obj_palette1.update(value);}
             OBJ_PALETTE2_ADDRESS => {self.obj_palette2.update(value);}
-            OAM_DMA_REGISTER_ADDRESS => {self.dma_start(value);}
 
             // Unknown address.
             _ => {
@@ -1134,20 +1208,73 @@ mod test {
         }
     }
 
-    fn test_pack() -> (PPU, Ram<0x10000>, InterruptStatus){
-        let ppu = PPU::new();
-        let is = InterruptStatus::new();
-        let ram = Ram::<0x10000>::new(0);
-        (ppu, ram, is)
+    struct TestPack
+    {
+        ppu: PPU,
+        is: InterruptStatus,
+        dma: OamDma,
+        ram: Ram<0x10000>
     }
 
-    impl PPU{
-        fn run(&mut self, ticks:u16, bus: &mut impl BusRW, is: &mut InterruptStatus) {
-            assert_eq!(ticks % 4, 0, "");
-            for _ in 0..ticks/4 {
-                self.execute_ticks(4, bus, is);
+    impl TestPack{
+        fn new() -> TestPack {
+            TestPack{
+                ppu: PPU::new(),
+                is: InterruptStatus::new(),
+                dma: OamDma::new(),
+                ram: Ram::<0x10000>::new(0)
             }
         }
+
+        fn run(&mut self, ticks:u16) {
+            assert_eq!(ticks % 4, 0, "");
+            for _ in 0..ticks/4 {
+                self.ppu.execute_ticks(4, &mut self.is, &self.dma);
+            }
+        }
+    }
+
+    impl BusRW for TestPack
+    {
+        fn bus_write8(&mut self, addr:usize, value:u8) {
+            self.ram.bus_write8(addr, value);
+        }
+    
+        fn bus_read8(&mut self, addr:usize) -> u8 {
+            self.ram.bus_read8(addr)
+        }
+    }
+
+    impl OamDmaState for TestPack{
+        fn read_ticks(&self) -> u8 {
+            self.dma.read_ticks()
+        }
+    
+        fn write_ticks(&mut self, value:u8) {
+            self.dma.write_ticks(value);
+        }
+    
+        fn read_src(&self) -> u16 {
+            self.dma.read_src()
+        }
+    
+        fn write_src(&mut self, value:u16) {
+            self.dma.write_src(value);
+        }
+    
+        fn is_dma_active(&self) -> bool {
+            self.dma.is_dma_active()
+        }
+    }
+
+    impl OamWrite for TestPack {
+        fn write_oam(&mut self, index: u8, value: u8) {
+            self.ppu.write_oam(index, value);
+        }
+    }
+
+    fn test_pack() -> TestPack {
+        TestPack::new()
     }
 
     #[test]
@@ -1227,11 +1354,11 @@ mod test {
 
     #[test]
     fn test_ly_read(){
-        let (mut ppu, mut ram, mut is) = test_pack();
+        let mut tp = test_pack();
         for line in 0u8..154
         {
-            assert_eq!(line, ppu.line_y);
-            ppu.run(PPU::LCD_TICKS_PER_LINE, &mut ram, &mut is);
+            assert_eq!(line, tp.ppu.line_y);
+            tp.run(PPU::LCD_TICKS_PER_LINE);
         }
     }
 
@@ -1333,78 +1460,74 @@ mod test {
 
     #[test]
     fn test_dma_transfer_start_ticks_and_addr() {
-        let mut ppu = PPU::new();
-        let address = 0xFF46;
+        let mut tp = test_pack();
         let value = 45;
         let transfer_address = 45 * 0x100;
 
-        ppu.bus_write8(address, 45);
+        tp.dma_start(value);
 
-        assert_eq!(ppu.bus_read8(address), value);
-        assert_eq!(ppu.oam_dma_src, transfer_address);
-        assert_eq!(ppu.oam_dma_ticks, 160);
+        assert_eq!(tp.dma.src, transfer_address);
+        assert_eq!(tp.dma.ticks, 160);
     }
 
     #[test]
     fn test_dma_transfer_ticks_down() {
         // Given a PPU with a staged DMA transfer
-        let (mut ppu, mut ram, mut is) = test_pack();
+        let mut tp = test_pack();
 
         // let mut ppu = PPU::new();
         // let mut ram = Ram::new(160, 0);
-        ppu.bus_write8(OAM_DMA_REGISTER_ADDRESS, 0);
+        tp.dma_start(0);
 
         // When 7 ticks are executed
-        ppu.execute_ticks(7, &mut ram, &mut is);
+        tp.oam_dma_update(7);
 
         // Then the ticks count down by the number of executed ticks
-        assert_eq!(ppu.oam_dma_ticks, 153);
+        assert_eq!(tp.dma.ticks, 153);
 
         // When more ticks are executed than remain on the dma transfer
-        ppu.execute_ticks(154, &mut ram, &mut is);
+        tp.oam_dma_update(154);
 
         // Then the ticks will not underflow.
-        assert_eq!(ppu.oam_dma_ticks, 0);
+        assert_eq!(tp.dma.ticks, 0);
     }
 
     #[test]
     fn test_dma_transfer_moves_data()
     {
         // Given a PPU with a staged DMA transfer, and some initialized ram
-        let mut ppu = PPU::new();
-        let mut ram = Ram::<0x10000>::new(0);
-        let mut is = InterruptStatus::new();
-        for x in 256..(256+OAM_RAM_SIZE){
-            ram.bus_write8(x, x as u8);
-        }
-        ppu.bus_write8(OAM_DMA_REGISTER_ADDRESS, 1);
+        let mut tp = test_pack();
 
-        // When the ppu executes ticks
-        ppu.execute_ticks(1, &mut ram, &mut is);
+        for x in 256..(256+OAM_RAM_SIZE){
+            tp.bus_write8(x, x as u8);
+        }
+        
+        // When the dma executes ticks
+        tp.dma_start(1);
+        tp.oam_dma_update(1);
 
         // Then the OAM memory must contain the new data from the transfer source.
         for x in 0..OAM_RAM_SIZE {
-            assert_eq!(ppu.sprite_data[x], x as u8);
+            assert_eq!(tp.ppu.sprite_data[x], x as u8);
         }
     }
 
     #[test]
     fn test_dma_memory_lock() {
         // Given a PPU with a running DMA transfer
-        let (mut ppu, mut ram, mut is) = test_pack();
-        ppu.bus_write8(OAM_DMA_REGISTER_ADDRESS, 0);
-        ppu.execute_ticks(7, &mut ram, &mut is);
+        let mut tp = test_pack();
+        tp.dma.ticks = 1;
+        tp.run(4);
 
         // OAM reads and writes are blocked.
-        ppu.bus_write8(OAM_START_ADDRESS, 0xAA);
-        assert_eq!(ppu.bus_read8(OAM_START_ADDRESS), 0xFF);
+        tp.ppu.bus_write8(OAM_START_ADDRESS, 0xBB);
+        assert_eq!(tp.ppu.bus_read8(OAM_START_ADDRESS), 0xFF);
 
-        // But when the DMA transfer expires
-        ppu.execute_ticks(200, &mut ram, &mut is);
-
-        // Writes work again.
-        ppu.bus_write8(OAM_START_ADDRESS, 0xAA);
-        assert_eq!(ppu.bus_read8(OAM_START_ADDRESS), 0xAA);
+        // But when the DMA transfer expires, writes work normally.
+        tp.dma.ticks = 0;
+        tp.run(4);
+        tp.ppu.bus_write8(OAM_START_ADDRESS, 0xAA);
+        assert_eq!(tp.ppu.bus_read8(OAM_START_ADDRESS), 0xAA);
     }
 
     #[test]
@@ -1426,26 +1549,26 @@ mod test {
     #[test]
     fn test_cycles_through_drawing_modes() {
         // Currently very flawed. Does not account for different timing within a line.
-        let (mut ppu, mut ram, mut is) = test_pack();
-        ppu.lcd_enabled = true;
+        let mut tp = test_pack();
+        tp.ppu.lcd_enabled = true;
 
-        ppu.run(4, &mut ram, &mut is);
-        assert_eq!(ppu.mode, Mode::SpriteSearch);
-        ppu.run(72, &mut ram, &mut is);
-        assert_eq!(ppu.mode, Mode::SpriteSearch);
+        tp.run(4);
+        assert_eq!(tp.ppu.mode, Mode::SpriteSearch);
+        tp.run(72);
+        assert_eq!(tp.ppu.mode, Mode::SpriteSearch);
 
-        ppu.run(4, &mut ram, &mut is);
-        assert_eq!(ppu.mode, Mode::LcdTransfer);
-        ppu.run(168, &mut ram, &mut is);
-        assert_eq!(ppu.mode, Mode::LcdTransfer);
+        tp.run(4);
+        assert_eq!(tp.ppu.mode, Mode::LcdTransfer);
+        tp.run(168);
+        assert_eq!(tp.ppu.mode, Mode::LcdTransfer);
 
-        ppu.run(4, &mut ram, &mut is);
-        assert_eq!(ppu.mode, Mode::HBlank);
-        ppu.run(200, &mut ram, &mut is);
-        assert_eq!(ppu.mode, Mode::HBlank);
+        tp.run(4);
+        assert_eq!(tp.ppu.mode, Mode::HBlank);
+        tp.run(200);
+        assert_eq!(tp.ppu.mode, Mode::HBlank);
 
-        ppu.run(4, &mut ram, &mut is);
-        assert_eq!(ppu.mode, Mode::SpriteSearch);
+        tp.run(4);
+        assert_eq!(tp.ppu.mode, Mode::SpriteSearch);
     }
 
     #[test]
@@ -1456,108 +1579,108 @@ mod test {
 
     #[test]
     fn test_ycomp_stat_interrupt() {
-        let (mut ppu, mut ram, mut is) = test_pack();
-        is.isrmask = 0xFF;
-        ppu.lcd_enabled = true;
-        ppu.line_compare_is = true;
-        ppu.line_compare_value = 1;
+        let mut tp = test_pack();
+        tp.is.isrmask = 0xFF;
+        tp.ppu.lcd_enabled = true;
+        tp.ppu.line_compare_is = true;
+        tp.ppu.line_compare_value = 1;
 
         // Line zero, no interrupt.
-        ppu.run(452, &mut ram, &mut is);
-        assert_eq!(ppu.line_y, 0);
-        assert_eq!(is.is_lcdstat_active(), false);
+        tp.run(452);
+        assert_eq!(tp.ppu.line_y, 0);
+        assert_eq!(tp.is.is_lcdstat_active(), false);
 
         // Line 1, interrupt on first tick.
-        ppu.run(4, &mut ram, &mut is);
-        assert_eq!(ppu.line_y, 1);
-        assert_eq!(is.is_lcdstat_active(), true);
+        tp.run(4);
+        assert_eq!(tp.ppu.line_y, 1);
+        assert_eq!(tp.is.is_lcdstat_active(), true);
 
         // Line 1, No interrupt on subsequent tick.
-        is.clear_lcdstat();
-        ppu.run(4, &mut ram, &mut is);
-        assert_eq!(is.is_lcdstat_active(), false);
-        assert_eq!(ppu.line_y, 1);
+        tp.is.clear_lcdstat();
+        tp.run(4);
+        assert_eq!(tp.is.is_lcdstat_active(), false);
+        assert_eq!(tp.ppu.line_y, 1);
     }
 
     #[test]
     fn test_ycomp_stat_interrupt_zero_case() {
-        let (mut ppu, mut ram, mut is) = test_pack();
-        is.isrmask = 0xFF;
-        ppu.lcd_enabled = true;
-        ppu.line_compare_is = false;
-        ppu.line_compare_value = 0;
+        let mut tp = test_pack();
+        tp.is.isrmask = 0xFF;
+        tp.ppu.lcd_enabled = true;
+        tp.ppu.line_compare_is = false;
+        tp.ppu.line_compare_value = 0;
 
         // Execute 153 lines of drawing
         for _ in 0..153{
-            ppu.run(456, &mut ram, &mut is);
+            tp.run(456);
         }
 
         // Line 153, no interrupt
-        ppu.line_compare_is = true;
-        assert_eq!(ppu.line_y, 153);
-        assert_eq!(is.is_lcdstat_active(), false);
+        tp.ppu.line_compare_is = true;
+        assert_eq!(tp.ppu.line_y, 153);
+        assert_eq!(tp.is.is_lcdstat_active(), false);
 
         // Line 0, interrupt
-        ppu.run(456, &mut ram, &mut is);
-        assert_eq!(ppu.line_y, 0);
-        assert_eq!(is.is_lcdstat_active(), true);
+        tp.run(456);
+        assert_eq!(tp.ppu.line_y, 0);
+        assert_eq!(tp.is.is_lcdstat_active(), true);
     }
 
     #[test]
     fn test_hblank_stat_interrupt() {
         // This is not accurate, since it does not account for variable line timing.
-        let (mut ppu, mut ram, mut is) = test_pack();
-        is.isrmask = 0xFF;
-        ppu.lcd_enabled = true;
-        ppu.mode0_is = true;
+        let mut tp = test_pack();
+        tp.is.isrmask = 0xFF;
+        tp.ppu.lcd_enabled = true;
+        tp.ppu.mode0_is = true;
 
         // No interrupt yet.
-        ppu.run(80 + 172 - 4, &mut ram, &mut is);
-        assert_eq!(is.is_lcdstat_active(), false);
+        tp.run(80 + 172 - 4);
+        assert_eq!(tp.is.is_lcdstat_active(), false);
 
         // Transition in to HBLANK, interrupt asserts
-        ppu.run(4, &mut ram, &mut is);
-        assert_eq!(is.is_lcdstat_active(), true);
-        assert_eq!(ppu.mode, Mode::HBlank);
+        tp.run(4);
+        assert_eq!(tp.is.is_lcdstat_active(), true);
+        assert_eq!(tp.ppu.mode, Mode::HBlank);
 
         // Continue in HBLANK, interrupt is not asserted anymore.
-        is.clear_lcdstat();
-        ppu.run(4, &mut ram, &mut is);
-        assert_eq!(is.is_lcdstat_active(), false);
+        tp.is.clear_lcdstat();
+        tp.run(4);
+        assert_eq!(tp.is.is_lcdstat_active(), false);
     }
 
     #[test]
     fn test_vblank_interrupts() {
-        let (mut ppu, mut ram, mut is) = test_pack();
+        let mut tp = test_pack();
 
-        is.isrmask = 0xFF;
-        ppu.lcd_enabled = true;
-        ppu.mode1_is = true;
+        tp.is.isrmask = 0xFF;
+        tp.ppu.lcd_enabled = true;
+        tp.ppu.mode1_is = true;
 
         // Get right to the edge of vblank
         for _ in 0..143 {
-            ppu.run(456, &mut ram, &mut is);
+            tp.run(456);
         }
-        assert_eq!(ppu.line_y, 143);
-        assert_eq!(is.is_vblank_active(), false);
-        assert_eq!(is.is_lcdstat_active(), false);
+        assert_eq!(tp.ppu.line_y, 143);
+        assert_eq!(tp.is.is_vblank_active(), false);
+        assert_eq!(tp.is.is_lcdstat_active(), false);
 
         // Draw the line to trigger vblank.
-        ppu.run(456, &mut ram, &mut is);
-        assert_eq!(is.is_vblank_active(), true);
-        assert_eq!(is.is_lcdstat_active(), true);
+        tp.run(456);
+        assert_eq!(tp.is.is_vblank_active(), true);
+        assert_eq!(tp.is.is_lcdstat_active(), true);
 
         // Draw another line. No more interrupts should activate.
-        is.clear_vblank();
-        is.clear_lcdstat();
-        ppu.run(456, &mut ram, &mut is);
-        assert_eq!(is.is_vblank_active(), false);
-        assert_eq!(is.is_lcdstat_active(), false);
+        tp.is.clear_vblank();
+        tp.is.clear_lcdstat();
+        tp.run(456);
+        assert_eq!(tp.is.is_vblank_active(), false);
+        assert_eq!(tp.is.is_lcdstat_active(), false);
     }
 
     #[test]
     fn test_basic_background_render(){
-        let (mut ppu, mut ram, mut is) = test_pack();
+        let mut tp = test_pack();
         let tile_data = [0x7C, 0x7C, 0x00, 0xC6, 0xC6, 0x00, 0x00, 0xFE, 0xC6, 0xC6, 0x00, 0xC6, 0xC6, 0x00, 0x00, 0x00];
         // What the given tile looks like
         // let expected_tile = Tile{
@@ -1572,32 +1695,32 @@ mod test {
         //         [0, 0, 0, 0, 0, 0, 0, 0],
         //     ]
         // };
-        ppu.bg_window_enable = true;
-        ppu.obj_enabled = false;
-        ppu.window_enabled = false;
-        ppu.bg_window_signed_addressing = false;
-        ppu.lcd_enabled = true;
+        tp.ppu.bg_window_enable = true;
+        tp.ppu.obj_enabled = false;
+        tp.ppu.window_enabled = false;
+        tp.ppu.bg_window_signed_addressing = false;
+        tp.ppu.lcd_enabled = true;
 
         // write the pallet data. Should invert colors
-        ppu.bus_write8(BG_PALETTE_ADDRESS, 0b0001_1011);
+        tp.ppu.bus_write8(BG_PALETTE_ADDRESS, 0b0001_1011);
 
         // Copy in the tile data into the first tile.
         for (i, x) in tile_data.iter().enumerate() {
-            ppu.bus_write8(TILESET_START_ADDRESS + i, *x);
+            tp.ppu.bus_write8(TILESET_START_ADDRESS + i, *x);
         }
 
         // Render a line.
-        ppu.run(460, &mut ram, &mut is);
-        assert_eq!(ppu.line_y, 1);
+        tp.run(460);
+        assert_eq!(tp.ppu.line_y, 1);
 
-        assert_eq!(ppu.line_pending, true);
-        assert_eq!(ppu.line_buffer.pixeldata[0], 0b00_00_00_11);
-        assert_eq!(ppu.line_buffer.pixeldata[1], 0b11_11_00_00);
+        assert_eq!(tp.ppu.line_pending, true);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[0], 0b00_00_00_11);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[1], 0b11_11_00_00);
     }
 
     #[test]
     fn test_basic_background_scroll_render(){
-        let (mut ppu, mut ram, mut is) = test_pack();
+        let mut tp = test_pack();
         let tile_data = [0x7C, 0x7C, 0x00, 0xC6, 0xC6, 0x00, 0x00, 0xFE, 0xC6, 0xC6, 0x00, 0xC6, 0xC6, 0x00, 0x00, 0x00];
         // What the given tile looks like
         // let expected_tile = Tile{
@@ -1612,38 +1735,38 @@ mod test {
         //         0, 0, 0, 0,   0, 0, 0, 0,
         //     ]
         // };
-        ppu.lcd_enabled = true;
-        ppu.bg_window_enable = true;
-        ppu.obj_enabled = false;
-        ppu.bg_window_signed_addressing = false;
-        ppu.window_enabled = false;
+        tp.ppu.lcd_enabled = true;
+        tp.ppu.bg_window_enable = true;
+        tp.ppu.obj_enabled = false;
+        tp.ppu.bg_window_signed_addressing = false;
+        tp.ppu.window_enabled = false;
         
         // write the pallet data. Should invert colors
-        ppu.bus_write8(BG_PALETTE_ADDRESS, 0b1110_0100);
+        tp.ppu.bus_write8(BG_PALETTE_ADDRESS, 0b1110_0100);
 
         // Scroll 1 pixel down and 4 pixels right
-        ppu.bus_write8(SCY_ADDRESS, 1);
-        ppu.bus_write8(SCX_ADDRESS, 4);
+        tp.ppu.bus_write8(SCY_ADDRESS, 1);
+        tp.ppu.bus_write8(SCX_ADDRESS, 4);
 
         // Copy in the tile data into the first tile.
         for (i, x) in tile_data.iter().enumerate() {
-            ppu.bus_write8(TILESET_START_ADDRESS + i, *x);
+            tp.ppu.bus_write8(TILESET_START_ADDRESS + i, *x);
         }
 
         // Render a line.
-        ppu.run(460, &mut ram, &mut is);
+        tp.run(460);
 
-        assert_eq!(ppu.line_pending, true);
+        assert_eq!(tp.ppu.line_pending, true);
         //         0, 2, 2, 0,   2, 2, 0, 0,   
         // println!("Pixel 0 to 3: {:#2X}", ppu.line_buffer.pixeldata[0]);
         // println!("Pixel 4 to 7: {:#2X}", ppu.line_buffer.pixeldata[1]);
-        assert_eq!(ppu.line_buffer.pixeldata[0], 0b00_10_10_00);
-        assert_eq!(ppu.line_buffer.pixeldata[1], 0b00_00_10_10);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[0], 0b00_10_10_00);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[1], 0b00_00_10_10);
     }
 
     #[test]
     fn test_background_signed_addressing(){
-        let (mut ppu, mut ram, mut is) = test_pack();
+        let mut tp = test_pack();
         let tile_data = [0x7C, 0x7C, 0x00, 0xC6, 0xC6, 0x00, 0x00, 0xFE, 0xC6, 0xC6, 0x00, 0xC6, 0xC6, 0x00, 0x00, 0x00];
         // What the given tile looks like
         // let expected_tile = Tile{
@@ -1658,49 +1781,49 @@ mod test {
         //         0, 0, 0, 0,   0, 0, 0, 0,
         //     ]
         // };
-        ppu.bg_window_enable = true;
-        ppu.lcd_enabled = true;
-        ppu.bg_window_signed_addressing = true;
+        tp.ppu.bg_window_enable = true;
+        tp.ppu.lcd_enabled = true;
+        tp.ppu.bg_window_signed_addressing = true;
         
         // Set BG pallet.
-        ppu.bus_write8(BG_PALETTE_ADDRESS, 0b1110_0100);
+        tp.ppu.bus_write8(BG_PALETTE_ADDRESS, 0b1110_0100);
 
         // Copy in the tile data into the tile just under 0x8800
         for (i, x) in tile_data.iter().enumerate() {
-            ppu.bus_write8(TILESET_START_ADDRESS + (TILE_SIZE * (256 + 99)) + i, *x);
+            tp.ppu.bus_write8(TILESET_START_ADDRESS + (TILE_SIZE * (256 + 99)) + i, *x);
         }
 
         // Set the tile map to use the correct tile
         for x in 0..TILEMAP_ITEM_COUNT {
-            ppu.bus_write8(TILEMAP_A_START_ADDRESS + x, 99);
+            tp.ppu.bus_write8(TILEMAP_A_START_ADDRESS + x, 99);
         }
 
         // Render a line.
         for _ in 0..154 {
-            ppu.run(456, &mut ram, &mut is);
+            tp.run(456);
         }
-        ppu.line_pending = false;
+        tp.ppu.line_pending = false;
         for _ in 0..128 { 
-            ppu.run(456, &mut ram, &mut is);
+            tp.run(456);
         }
-        ppu.run(456, &mut ram, &mut is);
-        ppu.run(456, &mut ram, &mut is);
-        ppu.run(456, &mut ram, &mut is);
+        tp.run(456);
+        tp.run(456);
+        tp.run(456);
 
-        assert_eq!(ppu.line_pending, true);
-        assert_eq!(ppu.line_y, 131);
+        assert_eq!(tp.ppu.line_pending, true);
+        assert_eq!(tp.ppu.line_y, 131);
         //         0, 3, 3, 3,   3, 3, 0, 0,
         // println!("Pixel 0 to 3: {:#2X}", ppu.line_buffer.pixeldata[0]);
         // println!("Pixel 4 to 7: {:#2X}", ppu.line_buffer.pixeldata[1]);
-        assert_eq!(ppu.line_buffer.pixeldata[0], 0x05);
-        assert_eq!(ppu.line_buffer.pixeldata[1], 0x14);
-        assert_eq!(ppu.line_buffer.pixeldata[2], 0x05);
-        assert_eq!(ppu.line_buffer.pixeldata[3], 0x14);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[0], 0x05);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[1], 0x14);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[2], 0x05);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[3], 0x14);
     }
 
     #[test]
     fn test_sprite_draw_basecase(){
-        let (mut ppu, mut ram, mut is) = test_pack();
+        let mut tp = test_pack();
         let tile_data = [0x7C, 0x7C, 0x00, 0xC6, 0xC6, 0x00, 0x00, 0xFE, 0xC6, 0xC6, 0x00, 0xC6, 0xC6, 0x00, 0x00, 0x00];
         // What the given tile looks like
         // let expected_tile = Tile{
@@ -1715,17 +1838,17 @@ mod test {
         //         0, 0, 0, 0,   0, 0, 0, 0,
         //     ]
         // };
-        ppu.lcd_enabled = true;
-        ppu.obj_enabled = true;
-        ppu.bg_window_enable = false;
+        tp.ppu.lcd_enabled = true;
+        tp.ppu.obj_enabled = true;
+        tp.ppu.bg_window_enable = false;
 
         // Setup a palette
-        ppu.bus_write8(OBJ_PALETTE1_ADDRESS, 0b1110_0100);
+        tp.ppu.bus_write8(OBJ_PALETTE1_ADDRESS, 0b1110_0100);
         // Copy in the tile data into the tile just under 0x8800
         for (i, x) in tile_data.iter().enumerate() {
-            ppu.bus_write8(TILESET_START_ADDRESS + i , *x);
+            tp.ppu.bus_write8(TILESET_START_ADDRESS + i , *x);
         }
-        assert_eq!(ppu.tiles[0].read_pixel(1,0), 3);
+        assert_eq!(tp.ppu.tiles[0].read_pixel(1,0), 3);
 
         let sprite_data = [
             16, // Y
@@ -1735,36 +1858,36 @@ mod test {
         ];
 
         for (i, x) in sprite_data.iter().enumerate() {
-            ppu.bus_write8(OAM_START_ADDRESS + i, *x);
+            tp.ppu.bus_write8(OAM_START_ADDRESS + i, *x);
         }
-        println!("Sprite 0: {:?}", ppu.sprites[0]);
-        assert_eq!(ppu.sprites[0].ypos, 16);
+        println!("Sprite 0: {:?}", tp.ppu.sprites[0]);
+        assert_eq!(tp.ppu.sprites[0].ypos, 16);
 
         // Render a line.
-        ppu.run(456, &mut ram, &mut is);
-        println!("line buffer: {:?}", ppu.line_buffer.pixeldata);
-        assert_eq!(ppu.line_pending, true);
-        assert_eq!(ppu.line_y, 1);
+        tp.run(456);
+        println!("line buffer: {:?}", tp.ppu.line_buffer.pixeldata);
+        assert_eq!(tp.ppu.line_pending, true);
+        assert_eq!(tp.ppu.line_y, 1);
         //         0, 3, 3, 3,   3, 3, 0, 0,
-        assert_eq!(ppu.line_buffer.pixeldata[0], 0b1111_1100);
-        assert_eq!(ppu.line_buffer.pixeldata[1], 0b0000_1111);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[0], 0b1111_1100);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[1], 0b0000_1111);
 
-        ppu.run(456, &mut ram, &mut is);
-        println!("line buffer: {:?}", ppu.line_buffer.pixeldata);
+        tp.run(456);
+        println!("line buffer: {:?}", tp.ppu.line_buffer.pixeldata);
         //         2, 2, 0, 0,   0, 2, 2, 0,
-        assert_eq!(ppu.line_buffer.pixeldata[0], 0x0A);
-        assert_eq!(ppu.line_buffer.pixeldata[1], 0x28);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[0], 0x0A);
+        assert_eq!(tp.ppu.line_buffer.pixeldata[1], 0x28);
     }
 
     #[test]
     fn test_oam_yscan_8x16(){
-        let (mut ppu, _ram, _is) = test_pack();
-        ppu.obj_double_sprites = true;
-        ppu.sprites[10].ypos = 1;
-        ppu.sprites[12].ypos = 16;
+        let mut tp = test_pack();
+        tp.ppu.obj_double_sprites = true;
+        tp.ppu.sprites[10].ypos = 1;
+        tp.ppu.sprites[12].ypos = 16;
         let mut sprites_list = [0u8;10];
 
-        let count = ppu.get_line_sprites(&mut sprites_list);
+        let count = tp.ppu.get_line_sprites(&mut sprites_list);
 
         assert_eq!(count, 2);
         assert_eq!(sprites_list[0], 10);
@@ -1773,14 +1896,14 @@ mod test {
 
     #[test]
     fn test_oam_yscan_8x8(){
-        let (mut ppu, mut _ram, mut _is) = test_pack();
-        ppu.obj_double_sprites = false;
-        ppu.sprites[10].ypos = 1;
-        ppu.sprites[12].ypos = 8;
-        ppu.sprites[13].ypos = 9;
+        let mut tp = test_pack();
+        tp.ppu.obj_double_sprites = false;
+        tp.ppu.sprites[10].ypos = 1;
+        tp.ppu.sprites[12].ypos = 8;
+        tp.ppu.sprites[13].ypos = 9;
         let mut sprites_list = [0u8;10];
 
-        let count = ppu.get_line_sprites(&mut sprites_list);
+        let count = tp.ppu.get_line_sprites(&mut sprites_list);
 
         assert_eq!(count, 1);
         assert_eq!(sprites_list[0], 13);
