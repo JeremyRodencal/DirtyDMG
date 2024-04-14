@@ -1,6 +1,6 @@
 use std::prelude::v1::*;
 use crate::bus::BusRW;
-use crate::interrupt::{InterruptStatusInterface};
+use crate::interrupt::{InterruptStatus, InterruptStatusInterface};
 // use std::io::{Write, Read};
 use byteorder::LittleEndian;
 
@@ -8,31 +8,6 @@ const DIV_REG_ADDR:usize  = 0xFF04;
 const TIMA_REG_ADDR:usize = 0xFF05;
 const TMA_REG_ADDR:usize  = 0xFF06;
 const TAC_REG_ADDR:usize  = 0xFF07;
-
-/// Enumeration of timer registers to read or write.
-pub enum TimerReg
-{
-    Div,
-    Tima,
-    Tma,
-    Tac,
-}
-
-pub trait TimerUnitState
-{
-    fn write_reg(&mut self, reg: TimerReg, value: u8);
-    fn read_reg(&self, reg: TimerReg) -> u8;
-
-    fn read_ticks_per_inc(&self) -> u16;
-    fn write_ticks_per_inc(&mut self, value:u16);
-    fn read_enabled(&self) -> bool;
-    fn write_enabled(&mut self, value:bool);
-
-    fn read_tima_inc_counter(&self) -> u16;
-    fn write_tima_inc_counter(&mut self, value:u16);
-    fn read_div_inc_counter(&self) -> u16;
-    fn write_div_inc_counter(&mut self, value:u16);
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TimerUnit {
@@ -51,123 +26,6 @@ pub struct TimerUnit {
     div_inc_counter: u16,
 }
 
-pub trait TimerUnitUpdate<T> {
-    fn update(&mut self, cpu_ticks:u16);
-}
-
-impl <T> TimerUnitUpdate<T> for T where 
-    T:TimerUnitState + InterruptStatusInterface{
-    fn update(&mut self, cpu_ticks:u16) {
-        // Update div counter 
-        // TODO account for stop instruction.
-        let mut div_inc_counter = self.read_div_inc_counter() as u16;
-        div_inc_counter += cpu_ticks;
-        if div_inc_counter >= TimerUnit::TICKS_PER_DIV {
-            let ticks = div_inc_counter / TimerUnit::TICKS_PER_DIV;
-            self.write_reg(TimerReg::Div,
-                self.read_reg(TimerReg::Div).wrapping_add(ticks as u8));
-            div_inc_counter %= TimerUnit::TICKS_PER_DIV;
-        }
-        self.write_div_inc_counter(div_inc_counter);
-
-        if self.read_enabled(){
-            // Update the tima counter
-            // TODO account for stop instruction.
-            let mut tima_inc_counter = self.read_tima_inc_counter();
-            tima_inc_counter += cpu_ticks;
-            let ticks_per_inc = self.read_ticks_per_inc();
-            if tima_inc_counter >= ticks_per_inc {
-                let ticks = tima_inc_counter / ticks_per_inc;
-                tima_inc_counter %= ticks_per_inc;
-
-                // If we are wrapping
-                let mut tima = self.read_reg(TimerReg::Tima) as u16;
-                tima += ticks;
-                if tima >= 256 {
-                    tima = tima - 256 + self.read_reg(TimerReg::Tma) as u16;
-                    self.request_timer();
-                }
-                self.write_reg(TimerReg::Tima, tima as u8);
-            }
-            self.write_tima_inc_counter(tima_inc_counter);
-        }
-    }
-}
-
-impl TimerUnitState for TimerUnit
-{
-    #[inline(always)]
-    fn write_reg(&mut self, reg: TimerReg, value: u8)
-    {
-        match reg {
-            TimerReg::Div => self.div = value,
-            TimerReg::Tima => self.tima = value,
-            TimerReg::Tma => self.tma = value,
-            TimerReg::Tac => self.tac = value
-        }
-    }
-
-    #[inline(always)]
-    fn read_reg(&self, reg: TimerReg) -> u8
-    {
-        match reg {
-            TimerReg::Div => self.div,
-            TimerReg::Tima => self.tima,
-            TimerReg::Tma => self.tma,
-            TimerReg::Tac => self.tac
-        }
-    }
-
-    #[inline(always)]
-    fn read_ticks_per_inc(&self) -> u16
-    {
-        self.ticks_per_inc
-    }
-
-    #[inline(always)]
-    fn write_ticks_per_inc(&mut self, value:u16)
-    {
-        self.ticks_per_inc = value
-    }
-
-    #[inline(always)]
-    fn read_enabled(&self) -> bool
-    {
-        self.enabled
-    }
-
-    #[inline(always)]
-    fn write_enabled(&mut self, value:bool)
-    {
-        self.enabled = value
-    }
-
-    #[inline(always)]
-    fn read_tima_inc_counter(&self) -> u16
-    {
-        self.tima_inc_counter
-    }
-
-    #[inline(always)]
-    fn write_tima_inc_counter(&mut self, value:u16)
-    {
-        self.tima_inc_counter = value
-    }
-
-    #[inline(always)]
-    fn read_div_inc_counter(&self) -> u16
-    {
-        self.div_inc_counter
-    }
-
-    #[inline(always)]
-    fn write_div_inc_counter(&mut self, value:u16)
-    {
-        self.div_inc_counter = value
-    }
-
-}
-
 impl TimerUnit {
     const TICKS_PER_DIV:u16 = 256;
 
@@ -181,6 +39,35 @@ impl TimerUnit {
             enabled: false,
             tima_inc_counter: 0,
             div_inc_counter: 0
+        }
+    }
+
+    pub fn update(&mut self, cpu_ticks:u16 , is:&mut InterruptStatus) {
+        // Update div counter 
+        // TODO account for stop instruction.
+        self.div_inc_counter += cpu_ticks;
+        if self.div_inc_counter >= TimerUnit::TICKS_PER_DIV {
+            let ticks = self.div_inc_counter / TimerUnit::TICKS_PER_DIV;
+            self.div = self.div.wrapping_add(ticks as u8);
+            self.div_inc_counter %= TimerUnit::TICKS_PER_DIV;
+        }
+
+        if self.enabled{
+            // Update the tima counter
+            // TODO account for stop instruction.
+            self.tima_inc_counter += cpu_ticks;
+            if self.tima_inc_counter >= self.ticks_per_inc {
+                let ticks = self.tima_inc_counter / self.ticks_per_inc;
+                self.tima_inc_counter %= self.ticks_per_inc;
+
+                // If we are wrapping
+                if ticks + self.tima as u16 >= 256 {
+                    self.tima = self.tima.wrapping_add(ticks as u8) + self.tma;
+                    is.request_timer();
+                } else {
+                    self.tima += ticks as u8;
+                }
+            }
         }
     }
 
@@ -272,117 +159,58 @@ impl BusRW for TimerUnit {
 #[cfg(test)]
 mod test{
     use super::*;
-    use crate::interrupt::{InterruptStatus, InterruptStatusState};
-    use crate::timer::TimerUnitUpdate;
+    use crate::interrupt::InterruptStatus;
 
-    struct TestPack {
-        tu: TimerUnit,
-        is: InterruptStatus
-    }
-    impl InterruptStatusState for TestPack
-    {
-        fn read_reg(&self, reg:crate::interrupt::IsrReg) -> u8 {
-            self.is.read_reg(reg)
-        }
-    
-        fn write_reg(&mut self, reg:crate::interrupt::IsrReg, value: u8) {
-            self.is.write_reg(reg, value);
-        }
-    }
-    impl TimerUnitState for TestPack {
-        fn write_reg(&mut self, reg: TimerReg, value: u8) {
-            self.tu.write_reg(reg, value)
-        }
-    
-        fn read_reg(&self, reg: TimerReg) -> u8 {
-            self.tu.read_reg(reg)
-        }
-    
-        fn read_ticks_per_inc(&self) -> u16 {
-            self.tu.read_ticks_per_inc()
-        }
-    
-        fn write_ticks_per_inc(&mut self, value:u16) {
-            self.tu.write_ticks_per_inc(value)
-        }
-    
-        fn read_enabled(&self) -> bool {
-            self.tu.read_enabled()
-        }
-    
-        fn write_enabled(&mut self, value:bool) {
-            self.tu.write_enabled(value)
-        }
-    
-        fn read_tima_inc_counter(&self) -> u16 {
-            self.tu.read_tima_inc_counter()
-        }
-    
-        fn write_tima_inc_counter(&mut self, value:u16) {
-            self.tu.write_tima_inc_counter(value)
-        }
-    
-        fn read_div_inc_counter(&self) -> u16 {
-            self.tu.read_div_inc_counter()
-        }
-    
-        fn write_div_inc_counter(&mut self, value:u16) {
-            self.tu.write_div_inc_counter(value);
-        }
-    }
-
-    fn get_test_pack() -> TestPack{
-        let mut tp = TestPack{
-            tu: TimerUnit::new(),
-            is: InterruptStatus::new()
-        };
-        tp.is.isrmask = 0xFF;
-        tp
+    fn get_test_pack() -> (TimerUnit, InterruptStatus){
+        let tu = TimerUnit::new();
+        let mut is = InterruptStatus::new();
+        is.isrmask = 0xFF;
+        (tu, is)
     }
 
     #[test]
     fn timer_no_tick_until_enabled() {
-        let mut tp = get_test_pack();
+        let (mut tu, mut is) = get_test_pack();
 
-        tp.tu.bus_write8(super::TAC_REG_ADDR, 0x03);
-        tp.update(4);
-        assert_eq!(tp.tu.tima_inc_counter, 0);
+        tu.bus_write8(super::TAC_REG_ADDR, 0x03);
+        tu.update(4, &mut is);
+        assert_eq!(tu.tima_inc_counter, 0);
 
-        tp.tu.bus_write8(super::TAC_REG_ADDR, 0x5);
-        tp.update(4);
-        assert_eq!(tp.tu.tima_inc_counter, 4);
+        tu.bus_write8(super::TAC_REG_ADDR, 0x5);
+        tu.update(4, &mut is);
+        assert_eq!(tu.tima_inc_counter, 4);
     }
 
     #[test]
     fn timer_tick_at_correct_freq() {
-        let mut tp = get_test_pack();
-        tp.tu.bus_write8(super::TAC_REG_ADDR, 0b101);
+        let (mut tu, mut is) = get_test_pack();
+        tu.bus_write8(super::TAC_REG_ADDR, 0b101);
 
-        tp.update(15,);
-        assert_eq!(tp.tu.tima, 0);
-        tp.update(1,);
-        assert_eq!(tp.tu.tima, 1);
+        tu.update(15, &mut is);
+        assert_eq!(tu.tima, 0);
+        tu.update(1, &mut is);
+        assert_eq!(tu.tima, 1);
     }
 
     #[test]
     fn timer_reset_to_tma(){
-        let mut tp = get_test_pack();
-        tp.tu.bus_write8(super::TAC_REG_ADDR, 0b100);
+        let (mut tu, mut is) = get_test_pack();
+        tu.bus_write8(super::TAC_REG_ADDR, 0b100);
         let tma = 0x23;
-        tp.tu.bus_write8(super::TMA_REG_ADDR, tma);
+        tu.bus_write8(super::TMA_REG_ADDR, tma);
 
         for _ in 0..255{
-            tp.update(1024);
+            tu.update(1024, &mut is);
         }
-        assert_eq!(tp.tu.bus_read8(super::TIMA_REG_ADDR), 255);
+        assert_eq!(tu.bus_read8(super::TIMA_REG_ADDR), 255);
 
         // Enough here to tick twice, should wrap tick into tma.
-        tp.update(2049);
-        assert_eq!(tp.tu.tima, tma+1);
+        tu.update(2049, &mut is);
+        assert_eq!(tu.tima, tma+1);
 
         // Partial tick of 1023 should cause update due to one extra tick.
-        tp.update(1023);
-        assert_eq!(tp.tu.tima, tma+2);
+        tu.update(1023, &mut is);
+        assert_eq!(tu.tima, tma+2);
     }
 }
 

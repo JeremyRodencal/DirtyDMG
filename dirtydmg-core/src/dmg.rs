@@ -5,7 +5,7 @@ use crate::interrupt::{InterruptStatus, InterruptStatusState, InterruptStatusInt
 use crate::cartrige::Cartrige;
 use crate::ppu::{OamDma, OamDmaInterface, OamDmaState, OamWrite, OAM_DMA_REGISTER_ADDRESS, PPU};
 use crate::serial::{SerialUnit, SerialUnitState, SerialReg, SerialUnitInterface};
-use crate::timer::{TimerUnit, TimerUnitState, TimerReg, TimerUnitUpdate};
+use crate::timer::{TimerUnit};
 use crate::input::{Gamepad, Button};
 use crate::sound::Apu;
 
@@ -187,59 +187,6 @@ impl <'a> InterruptStatusState for Dmg<'a>
     }
 }
 
-impl <'a> TimerUnitState for Dmg<'a>
-{
-    #[inline(always)]
-    fn write_reg(&mut self, reg: TimerReg, value: u8) {
-        self.tu.write_reg(reg, value);
-    }
-
-    #[inline(always)]
-    fn read_reg(&self, reg: TimerReg) -> u8 {
-        self.tu.read_reg(reg)
-    }
-
-    #[inline(always)]
-    fn read_ticks_per_inc(&self) -> u16 {
-        self.tu.read_ticks_per_inc()
-    }
-
-    #[inline(always)]
-    fn write_ticks_per_inc(&mut self, value:u16) {
-        self.tu.write_ticks_per_inc(value)
-    }
-
-    #[inline(always)]
-    fn read_enabled(&self) -> bool {
-        self.tu.read_enabled()
-    }
-
-    #[inline(always)]
-    fn write_enabled(&mut self, value:bool) {
-        self.tu.write_enabled(value);
-    }
-
-    #[inline(always)]
-    fn read_tima_inc_counter(&self) -> u16 {
-        self.tu.read_tima_inc_counter()
-    }
-
-    #[inline(always)]
-    fn write_tima_inc_counter(&mut self, value:u16) {
-        self.tu.write_tima_inc_counter(value);
-    }
-
-    #[inline(always)]
-    fn read_div_inc_counter(&self) -> u16 {
-        self.tu.read_div_inc_counter()
-    }
-
-    #[inline(always)]
-    fn write_div_inc_counter(&mut self, value:u16) {
-        self.tu.write_div_inc_counter(value);
-    }
-}
-
 impl <'a> SerialUnitState for Dmg<'a> {
     #[inline(always)]
     fn read_reg(&self, reg:SerialReg) -> u8 {
@@ -329,7 +276,7 @@ impl <'a> Dmg<'a> {
         //     stdout().flush().unwrap();
         // };
         // Update the timer unit with cpu ticks (not machine cycles)
-        <Self as TimerUnitUpdate<Dmg<'a>>>::update(self, cycles as u16 * 4);
+        self.tu.update(cycles as u16 * 4, &mut self.isr);
         self.apu.tick(cycles as u16 * 4);
     }
 
