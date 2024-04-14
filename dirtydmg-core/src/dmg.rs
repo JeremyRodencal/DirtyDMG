@@ -1,4 +1,4 @@
-use crate::cpu::{Cpu};
+use crate::cpu::{Cpu, CpuInterface, CpuMode, CpuState, Register, RegsState};
 use crate::ram::Ram;
 use crate::bus::BusRW;
 use crate::interrupt::{InterruptStatus, InterruptStatusState, InterruptStatusInterface};
@@ -15,7 +15,7 @@ use crate::sound::Apu;
 use core::cell::UnsafeCell;
 
 pub struct Dmg<'a>{
-    pub cpu: UnsafeCell<Cpu>,
+    pub cpu: Cpu,
     zero_page: Ram<127>,
     ram: Ram<0x2000>,
     isr: UnsafeCell<InterruptStatus>,
@@ -61,6 +61,71 @@ impl <'a> OamDmaState for Dmg<'a>
     #[inline(always)]
     fn is_dma_active(&self) -> bool {
         self.dma.is_dma_active()
+    }
+}
+
+impl <'a> RegsState for Dmg<'a> {
+    #[inline(always)]
+    fn read8(&self, reg: Register) -> u8 {
+        self.cpu.reg.read8(reg)
+    }
+
+    #[inline(always)]
+    fn write8(&mut self, reg: Register, value: u8) {
+        self.cpu.reg.write8(reg, value);
+    }
+
+    #[inline(always)]
+    fn read16(&self, reg: Register) -> u16 {
+        self.cpu.reg.read16(reg)
+    }
+
+    #[inline(always)]
+    fn write16(&mut self, reg: Register, value: u16) {
+        self.cpu.reg.write16(reg, value)
+    }
+}
+
+impl <'a> CpuState for Dmg<'a> {
+
+    #[inline(always)]
+    fn read_busy_cycles(&self) -> u32 {
+        self.cpu.read_busy_cycles()
+    }
+
+    #[inline(always)]
+    fn write_busy_cycles(&mut self, value: u32) {
+        self.cpu.write_busy_cycles(value);
+    }
+
+    #[inline(always)]
+    fn read_isr_en(&self) -> bool {
+        self.cpu.read_isr_en()
+    }
+
+    #[inline(always)]
+    fn write_isr_en(&mut self, value:bool) {
+        self.cpu.write_isr_en(value)
+    }
+
+    #[inline(always)]
+    fn read_isr_pending(&self) -> bool {
+        self.cpu.read_isr_pending()
+    }
+
+    #[inline(always)]
+    fn write_isr_pending(&mut self, value: bool) {
+        self.cpu.write_isr_pending(value)
+    }
+
+    #[inline(always)]
+    fn read_mode(&self) -> CpuMode {
+        self.cpu.read_mode()
+    }
+
+    #[inline(always)]
+    fn write_mode(&mut self, value:CpuMode) {
+        self.cpu.write_mode(value)
     }
 }
 
@@ -236,7 +301,7 @@ impl <'a> Dmg<'a> {
         cpu.reg.l = 0x4D;
         cpu.reg.sp = 0xFFFE;
         Dmg{
-            cpu:UnsafeCell::new(cpu),
+            cpu,
             zero_page: Ram::<127>::new(0xFF80),
             ram: Ram::<0x2000>::new(0xC000),
             isr,
@@ -252,7 +317,7 @@ impl <'a> Dmg<'a> {
 
     // Attempts to load the specified rom file into the system.
     pub fn load_rom(&mut self, data: &'a [u8], ram: &'a mut[u8]) -> Result<(), u32>{
-        self.cpu.get_mut().reg.pc = 0x100;
+        self.cpu.reg.pc = 0x100;
         self.cart.get_mut().load_rom(ram, data)
     }
 
@@ -269,10 +334,12 @@ impl <'a> Dmg<'a> {
     pub fn update(&mut self) {
 
         unsafe {
-            let cpu = &mut *self.cpu.get();
+            // let cpu = &mut *self.cpu.get();
             let isr = self.isr.get();
-            let cycles = cpu.update(self);
-            cpu.handle_interrupts(self, &mut *isr);
+
+            let cycles = <Self as CpuInterface>::update(self);
+            self.handle_interrupts();
+
             self.oam_dma_update(cycles as u16 * 4);
             self.ppu.execute_ticks(cycles as u16 * 4, &mut *isr, &self.dma);
             <Self as SerialUnitInterface>::update(self, cycles as u32);

@@ -14,7 +14,7 @@ use crate::bus::{BusRW};
 #[derive(Debug)]
 #[derive(Clone, Copy)]
 #[derive(PartialEq)]
-enum Register {
+pub enum Register {
     A, 
     #[allow(dead_code)] // F is never used by name... but I like it being here.
     F,
@@ -28,7 +28,8 @@ enum Register {
     BC,
     DE,
     HL,
-    SP
+    SP,
+    PC
 }
 
 /// Register set structure that holds all registers for the CPU.
@@ -51,32 +52,15 @@ pub struct Regs {
     pub pc: u16,
 }
 
-impl Regs {
-    const CARRY_FLAG:u8  = 0b0001_0000;
-    const HCARRY_FLAG:u8 = 0b0010_0000;
-    const SUB_FLAG:u8    = 0b0100_0000;
-    const ZERO_FLAG:u8   = 0b1000_0000;
+pub trait RegsState {
+    fn read8(&self, reg: Register) -> u8;
+    fn write8(&mut self, reg: Register, value: u8);
+    fn read16(&self, reg: Register) -> u16;
+    fn write16(&mut self, reg: Register, value: u16);
+}
 
-    /// Constructs a new register set.
-    ///  
-    /// ### Details
-    /// All registers will be zero initialized.
-    /// 
-    fn new()->Regs {
-        Regs{
-            a:0, 
-            f:0,
-            b:0, 
-            c:0, 
-            d:0, 
-            e:0,
-            h:0, 
-            l:0,
-            sp: 0,
-            pc: 0
-        }
-    }
-
+impl RegsState for Regs
+{
     /// Reads a named 8 bit register.
     ///
     /// ## Panics
@@ -109,6 +93,7 @@ impl Regs {
             Register::DE => (self.d as u16) << 8 | (self.e as u16),
             Register::HL => (self.h as u16) << 8 | (self.l as u16),
             Register::SP => self.sp,
+            Register::PC => self.pc,
             _ => panic!("Invalid 16 bit register read {:?}", reg)
         }
     }
@@ -156,9 +141,40 @@ impl Regs {
             Register::SP => {
                 self.sp = value;
             },
+            Register::PC => {
+                self.pc = value
+            }
             _ => panic!("Invalid 8bit register write of {}=>{:?}", value, reg)
         }
     }
+}
+
+impl Regs {
+    const CARRY_FLAG:u8  = 0b0001_0000;
+    const HCARRY_FLAG:u8 = 0b0010_0000;
+    const SUB_FLAG:u8    = 0b0100_0000;
+    const ZERO_FLAG:u8   = 0b1000_0000;
+
+    /// Constructs a new register set.
+    ///  
+    /// ### Details
+    /// All registers will be zero initialized.
+    /// 
+    fn new()->Regs {
+        Regs{
+            a:0, 
+            f:0,
+            b:0, 
+            c:0, 
+            d:0, 
+            e:0,
+            h:0, 
+            l:0,
+            sp: 0,
+            pc: 0
+        }
+    }
+
 
     // pub fn serialize<T>(&self, writer:&mut T)
     //     where T: Write + ?Sized
@@ -192,8 +208,8 @@ impl Regs {
 
 }
 
-#[derive(Debug, PartialEq)]
-enum CpuMode {
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum CpuMode {
     Running,
     Halted,
     #[allow(dead_code)]
@@ -239,6 +255,42 @@ pub struct Cpu {
     mode: CpuMode,
 }
 
+pub trait CpuState {
+    fn read_busy_cycles(&self) -> u32;
+    fn write_busy_cycles(&mut self, value: u32);
+
+    fn read_isr_en(&self) -> bool;
+    fn write_isr_en(&mut self, value:bool);
+
+    fn read_isr_pending(&self) -> bool;
+    fn write_isr_pending(&mut self, value: bool);
+
+    fn read_mode(&self) -> CpuMode;
+    fn write_mode(&mut self, value:CpuMode);
+}
+
+impl CpuState for Cpu {
+    #[inline(always)]
+    fn read_busy_cycles(&self) -> u32 { self.busy_cycles }
+    #[inline(always)]
+    fn write_busy_cycles(&mut self, value: u32) { self.busy_cycles = value; }
+
+    #[inline(always)]
+    fn read_isr_en(&self) -> bool { self.isr_en }
+    #[inline(always)]
+    fn write_isr_en(&mut self, value:bool) { self.isr_en = value; }
+
+    #[inline(always)]
+    fn read_isr_pending(&self) -> bool { self.isr_pending }
+    #[inline(always)]
+    fn write_isr_pending(&mut self, value: bool) {self.isr_pending = value }
+
+    #[inline(always)]
+    fn read_mode(&self) -> CpuMode { self.mode }
+    #[inline(always)]
+    fn write_mode(&mut self, value:CpuMode) {self.mode = value }
+}
+
 // impl Cpu {
 //     pub fn serialize<T>(&self, writer:&mut T)
 //         where T: Write + ?Sized
@@ -261,49 +313,52 @@ pub struct Cpu {
 //     }
 // }
 
-impl Cpu {
-    /// The number of cycles needed before an ISR can start
-    const ISR_OVERHEAD_CYCLES:u8 = 5;
-    const VBLANK_ISR_ADDR:u16 = 0x40;
-    const LCD_ISR_ADDR:u16    = 0x48;
-    const TIMER_ISR_ADDR:u16  = 0x50;
-    const SERIAL_ISR_ADDR:u16 = 0x58;
-    const JOYPAD_ISR_ADDR:u16 = 0x60;
+trait CpuPrivateInterface {
+    fn read_pc(&mut self) -> u8;
 
-    /// Constructs a new CPU instance
-    /// 
-    /// ## Details
-    /// Zero initializes everything and sets the mode to Running.
-    pub fn new()->Cpu {
-        Cpu {
-            reg:Regs::new(),
-            busy_cycles: 0,
-            isr_en: false,
-            isr_pending: false,
-            mode: CpuMode::Running,
-        }
-    }
+    fn test_condition(&self, cond:JumpCondition) -> bool;
 
+    fn start_isr(&mut self, addr: u16) -> bool;
+
+    fn update_interrupts(&mut self) -> bool;
+
+    fn execute_instruction(&mut self) -> u8;
+
+    fn execute_operation(&mut self, data: &[u8], op:&Operation);
+
+    fn subc(&mut self, sub:u8);
+    fn rl(&mut self, val: u8) -> u8;
+    fn rr(&mut self, val: u8) -> u8;
+    fn sla(&mut self, val: u8) -> u8;
+    fn sra(&mut self, val: u8) -> u8;
+    fn srl(&mut self, val: u8) -> u8;
+    fn bit(&mut self, val:u8, index:u8);
+}
+
+impl <T> CpuPrivateInterface for T where T:BusRW + CpuState + RegsState + InterruptStatusInterface
+{
     /// Reads and advances the program counter.
     /// 
     /// ## Details
     /// Reads a byte from the bus @ PC, then increments the PC register by 1.
-    fn read_pc(&mut self, bus:&mut impl BusRW) -> u8
+    fn read_pc(&mut self) -> u8
     {
-        let value = bus.bus_read8(self.reg.pc as usize);
-        self.reg.pc += 1;
+        let pc = self.read16(Register::PC);
+        let value = self.bus_read8(pc as usize);
+        self.write16(Register::PC, pc + 1);
         value
     }
 
     /// Checks if a given jump condition is currently true.
-    fn test_condition(&mut self, cond:JumpCondition) -> bool
+    fn test_condition(&self, cond:JumpCondition) -> bool
     {
+        let f = self.read8(Register::F);
         match cond {
             JumpCondition::Always => true,
-            JumpCondition::Z =>  self.reg.f & Regs::ZERO_FLAG  != 0,
-            JumpCondition::Nz => self.reg.f & Regs::ZERO_FLAG  == 0,
-            JumpCondition::C =>  self.reg.f & Regs::CARRY_FLAG != 0,
-            JumpCondition::Nc => self.reg.f & Regs::CARRY_FLAG == 0,
+            JumpCondition::Z =>  f & Regs::ZERO_FLAG  != 0,
+            JumpCondition::Nz => f & Regs::ZERO_FLAG  == 0,
+            JumpCondition::C =>  f & Regs::CARRY_FLAG != 0,
+            JumpCondition::Nc => f & Regs::CARRY_FLAG == 0,
         }
     }
 
@@ -316,24 +371,26 @@ impl Cpu {
     /// 
     /// ## Returns
     /// True if the ISR was started, false if it was not.
-    fn start_isr(&mut self, bus: &mut impl BusRW, addr: u16) -> bool
+    fn start_isr(&mut self, addr: u16) -> bool
     {
-        let started = self.isr_en;
+        let started = self.read_isr_en();
         if started {
             // Write the current PC to the stack
-            self.reg.sp = self.reg.sp.wrapping_sub(2);
-            bus.bus_write16(self.reg.sp as usize, self.reg.pc);
+            let mut sp = self.read16(Register::SP);
+            sp = sp.wrapping_sub(2);
+            self.write16(Register::SP, sp);
+            self.bus_write16(sp as usize, self.read16(Register::PC));
 
             // Update the program counter
-            self.reg.pc = addr;
+            self.write16(Register::PC, addr);
 
             // Disable interrupts
-            self.isr_en = false;
+            self.write_isr_en(false);
         }
 
         // If we are currently halted, return to running.
-        if let CpuMode::Halted = self.mode {
-            self.mode = CpuMode::Running;
+        if let CpuMode::Halted = self.read_mode() {
+            self.write_mode(CpuMode::Running);
         }
 
         started
@@ -344,7 +401,7 @@ impl Cpu {
     /// ### Returns 
     /// True if an interrupt was started, false otherwise.
     #[allow(clippy::collapsible_if)]
-    fn update_interrupts(&mut self, bus: &mut impl BusRW, is: &mut InterruptStatus) -> bool
+    fn update_interrupts(&mut self) -> bool
     {
         let mut started:bool = false;
 
@@ -352,87 +409,46 @@ impl Cpu {
         // Then drill down through all of these.
 
         // Check for interrupts if enabled.
-        if(is.is_isr_pending())
+        if(self.is_isr_pending())
         {
-            if is.is_vblank_active()
+            if self.is_vblank_active()
             {
-                if self.start_isr(bus, Cpu::VBLANK_ISR_ADDR){
+                if self.start_isr(Cpu::VBLANK_ISR_ADDR){
                     started = true;
-                    is.clear_vblank();
+                    self.clear_vblank();
                 }
             }
-            else if is.is_lcdstat_active()
+            else if self.is_lcdstat_active()
             {
-                if self.start_isr(bus, Cpu::LCD_ISR_ADDR){
+                if self.start_isr(Cpu::LCD_ISR_ADDR){
                     started = true;
-                    is.clear_lcdstat();
+                    self.clear_lcdstat();
                 }
             }
-            else if is.is_timer_active()
+            else if self.is_timer_active()
             {
-                if self.start_isr(bus, Cpu::TIMER_ISR_ADDR){
+                if self.start_isr(Cpu::TIMER_ISR_ADDR){
                     started = true;
-                    is.clear_timer();
+                    self.clear_timer();
                 }
             }
-            else if is.is_serial_active()
+            else if self.is_serial_active()
             {
-                if self.start_isr(bus, Cpu::SERIAL_ISR_ADDR){
+                if self.start_isr(Cpu::SERIAL_ISR_ADDR){
                     started = true;
-                    is.clear_serial();
+                    self.clear_serial();
                 }
             }
-            else if is.is_joypad_active()
+            else if self.is_joypad_active()
             {
-                if self.start_isr(bus, Cpu::JOYPAD_ISR_ADDR){
+                if self.start_isr(Cpu::JOYPAD_ISR_ADDR){
                     started = true;
-                    is.clear_joypad();
+                    self.clear_joypad();
                 }
             }
         }
 
         started
-    }
-
-    /// Handles interrupt processing.
-    /// 
-    /// ### Details
-    /// This must be called before update.
-    pub fn handle_interrupts(&mut self, bus: &mut impl BusRW, is: &mut InterruptStatus){
-        if self.update_interrupts(bus, is)
-        {
-            self.busy_cycles = Cpu::ISR_OVERHEAD_CYCLES as u32;
-            self.isr_pending = true;
-        }
-    }
-
-    /// Exeuctes a CPU update by exeucting an instruction.
-    /// 
-    /// ### Details
-    /// Executes a single CPU instruction and returns the number of cycles
-    /// needed to complete that operation.
-    /// 
-    /// ### Returns
-    /// The number of cycles used in the update.
-    pub fn update(&mut self, bus: &mut impl BusRW) -> u8
-    {
-        // Handle any pending interrupts
-        if self.isr_pending
-        {
-            self.busy_cycles = Cpu::ISR_OVERHEAD_CYCLES as u32;
-            self.isr_pending = false;
-        // Not starting an interrupt.
-        } else { 
-        
-            // Execute depending on the current cpu mode.
-            match self.mode {
-                CpuMode::Running => {self.execute_instruction(bus);}
-                CpuMode::Halted => { self.busy_cycles = 1; }
-                _ => {panic!("Cpu is in an unimplemented mode");}
-            }
-        }
-
-        self.busy_cycles as u8
     }
 
     /// Executes a single instruction.
@@ -445,97 +461,107 @@ impl Cpu {
     /// 
     /// ### Returns
     /// The number of cycles needed to execute the instruction.
-    fn execute_instruction(&mut self, bus:&mut impl BusRW) -> u8
+    fn execute_instruction(&mut self) -> u8
     {
         // Read the opcode, fetch the instruction details, and read in the entire instruction.
-        let opcode = self.read_pc(bus);
+        let opcode = self.read_pc();
         let instruction = &INSTRUCTION_TABLE[opcode as usize];
         let mut data = [opcode, 0, 0];
         for i in 1..1+(instruction.length-1)
         {
-            data[i as usize] = self.read_pc(bus);
+            data[i as usize] = self.read_pc();
         }
 
-        self.busy_cycles = instruction.cycles as u32;
+        self.write_busy_cycles(instruction.cycles as u32);
 
         // Execute the operation in the instruction
         // println!("[{:#0X},{:#0X},{:#0X}]{:?} @ {:#04X}", data[0], data[1], data[2], instruction.op, self.reg.pc);
-        self.execute_operation(bus, &data, &instruction.op);
-        self.busy_cycles as u8
+        self.execute_operation(&data, &instruction.op);
+        self.read_busy_cycles() as u8
     }
 
     fn subc(&mut self, sub:u8){
         let sub = sub as u16;
-        let minuend = self.reg.a as u16 | 0x100;
-        let carry = ((self.reg.f & Regs::CARRY_FLAG) >> 4) as u16;
+        let minuend = self.read8(Register::A) as u16 | 0x100;
+        let carry = ((self.read8(Register::F) & Regs::CARRY_FLAG) >> 4) as u16;
 
         let result = minuend - sub - carry;
-        self.reg.a = result as u8;
+        self.write8(Register::A, result as u8);
 
         // Clear all flag bits while setting sub flag.
-        self.reg.f = Regs::SUB_FLAG;
+        let mut flags = Regs::SUB_FLAG;
 
         // Check for carry flag
         if result & 0x100 == 0{
-            self.reg.f |= Regs::CARRY_FLAG;
+            flags |= Regs::CARRY_FLAG
         }
 
         // Check for the half carry flag
         if (minuend ^ sub) & 0x10 != (result & 0x10){
-            self.reg.f |= Regs::HCARRY_FLAG;
+            flags |= Regs::HCARRY_FLAG;
         }
 
         // Check for the zero flag
-        if self.reg.a == 0 {
-            self.reg.f |= Regs::ZERO_FLAG;
+        if result as u8 == 0 {
+            flags |= Regs::ZERO_FLAG;
         }
+
+        self.write8(Register::F, flags);
     }
 
     fn rl(&mut self, val: u8)->u8
     {
-        let result = (val << 1) | ((self.reg.f & Regs::CARRY_FLAG) >> 4);
+        let mut flags = self.read8(Register::F);
+        let result = (val << 1) | ((flags & Regs::CARRY_FLAG) >> 4);
 
         // Clear, then set the zero flag if needed.
-        self.reg.f = 
+        flags = 
             if result == 0 {Regs::ZERO_FLAG}
             else {0};
 
         // Check for the carry flag
         if (val & 0x80) != 0 {
-            self.reg.f |= Regs::CARRY_FLAG;
+            flags |= Regs::CARRY_FLAG;
         }
+        
+        self.write8(Register::F, flags);
 
         result
     }
 
     fn rr(&mut self, val: u8) -> u8{
-        let result = val >> 1 | ((self.reg.f & Regs::CARRY_FLAG) << 3);
+        let mut flags = self.read8(Register::F);
+        let result = val >> 1 | ((flags & Regs::CARRY_FLAG) << 3);
 
         // Clear, then set the zero flag if needed.
-        self.reg.f = 
+        flags = 
             if result == 0 {Regs::ZERO_FLAG}
             else {0};
 
         // Check for the carry flag
         if (val & 0x01) != 0 {
-            self.reg.f |= Regs::CARRY_FLAG;
+            flags |= Regs::CARRY_FLAG;
         }
+
+        self.write8(Register::F, flags);
 
         result
     }
 
-    fn sla(&mut self, val: u8) -> u8 {
+    fn sla(&mut self, val: u8) -> u8{
         let result = val << 1;
 
         // Clear, then set the zero flag if needed.
-        self.reg.f = 
+        let mut flags  = 
             if result == 0 {Regs::ZERO_FLAG}
             else {0};
 
         // Check for the carry flag
         if (val & 0x80) != 0 {
-            self.reg.f |= Regs::CARRY_FLAG;
+            flags |= Regs::CARRY_FLAG;
         }
+
+        self.write8(Register::F, flags);
 
         result
     }
@@ -544,14 +570,15 @@ impl Cpu {
         let result = (val >> 1) | (val & 0x80);
 
         // Clear, then set the zero flag if needed.
-        self.reg.f = 
+        let mut flags = 
             if result == 0 {Regs::ZERO_FLAG}
             else {0};
 
         // Check for the carry flag
         if (val & 0x01) != 0 {
-            self.reg.f |= Regs::CARRY_FLAG;
+            flags |= Regs::CARRY_FLAG;
         }
+        self.write8(Register::F, flags);
 
         result
     }
@@ -560,59 +587,59 @@ impl Cpu {
         let result = val >> 1;
 
         // Clear, then set the zero flag if needed.
-        self.reg.f = 
+        let mut flags = 
             if result == 0 {Regs::ZERO_FLAG}
             else {0};
 
         // Check for the carry flag
         if (val & 0x01) != 0 {
-            self.reg.f |= Regs::CARRY_FLAG;
+            flags |= Regs::CARRY_FLAG;
         }
+
+        self.write8(Register::F, flags);
 
         result
     }
 
     fn bit(&mut self, val:u8, index:u8) {
         // retain the Carry flag, set the half carry flag, clear all others.
-        self.reg.f &= Regs::CARRY_FLAG;
-        self.reg.f |= Regs::HCARRY_FLAG;
+        let mut flags = self.read8(Register::F) & Regs::CARRY_FLAG;
+        flags |= Regs::HCARRY_FLAG;
 
         // set the zero flag if the index bit is not set.
         if (val & (1<<index)) == 0 {
-            self.reg.f |= Regs::ZERO_FLAG;
+            flags |= Regs::ZERO_FLAG;
         }
+        self.write8(Register::F, flags);
     }
 
-    fn execute_operation(&mut self, bus:&mut impl BusRW, data: &[u8], op:&Operation)
+    fn execute_operation(&mut self, data: &[u8], op:&Operation)
     {
         use Operation::*;
         match op {
             Nop => (),
             Stop => { 
-                panic!("Stop instruction @ {:#4X}", self.reg.pc)
+                panic!("Stop instruction @ {:#4X}", self.read16(Register::PC))
             },
 
             // Move a register value into another register.
             LdRR{dst, src} => { 
-                self.reg.write8(
+                self.write8(
                     *dst, 
-                    self.reg.read8(*src)
+                    self.read8(*src)
                 );
             },
 
             // A register from memory transfer.
             LdRM{dst, src} => {
-                self.reg.write8(
-                    *dst, 
-                    bus.bus_read8(
-                        self.reg.read16(*src) as usize
-                    )
-                );
+                let mem = 
+                    self.bus_read8(self.read16(*src) as usize);
+                self.write8( *dst, mem);
             },
 
             // A 16bit immediate load into a 16 bit register.
             LdR16I16{dst} => {
-                self.reg.write16(
+                self.write16(
                     *dst, 
                     LittleEndian::read_u16(&data[1..])
                 );
@@ -620,15 +647,15 @@ impl Cpu {
 
             // Store a register into memory pointed to by 16bit register.
             LdMR16{dst, src} => {
-                bus.bus_write8(
-                    self.reg.read16(*dst) as usize,
-                    self.reg.read8(*src)
+                self.bus_write8(
+                    self.read16(*dst) as usize,
+                    self.read8(*src)
                 );
             },
 
             // Load a register with an 8 bit immediate value.
             LdRI{dst} => {
-                self.reg.write8(
+                self.write8(
                     *dst,
                     data[1]
                 );
@@ -636,472 +663,507 @@ impl Cpu {
 
             // Save a 16 bit register to an immediate address.
             LdI16R16{src} => {
-                bus.bus_write16(
+                self.bus_write16(
                     LittleEndian::read_u16(&data[1..]) as usize,
-                    self.reg.read16(*src)
+                    self.read16(*src)
                 );
             },
 
             // Save a register to the zero page addressed by an immediate value.
             LdZIR{src} => {
-                bus.bus_write8(
+                self.bus_write8(
                     0xFF00usize + data[1] as usize, 
-                    self.reg.read8(*src));
+                    self.read8(*src));
             },
 
             // Save a register to the zero page addressed by another register
             LdZRR{dst, src} => {
-                bus.bus_write8(
-                    0xFF00usize + self.reg.read8(*dst) as usize,
-                    self.reg.read8(*src)
+                self.bus_write8(
+                    0xFF00usize + self.read8(*dst) as usize,
+                    self.read8(*src)
                 );
             }
 
             // Save a register into the memory addressed by a 16 bit immediate value
             LdMI16R{src} => {
                 let address = LittleEndian::read_u16(&data[1..]) as usize;
-                bus.bus_write8( address, self.reg.read8(*src));
+                self.bus_write8( address, self.read8(*src));
             },
 
             // Load a register from zero page ram addressed by an 8 bit immediate value
             LdRZI{dst} => {
                 let address = data[1] as usize + 0xFF00;
-                self.reg.write8(*dst, bus.bus_read8(address));
+                let mem = self.bus_read8(address);
+                self.write8(*dst, mem);
             },
 
             // Load a register from zero page ram addressed by an 8 bit register.
             LdRZR{src, dst} => {
-                let address = self.reg.read8(*src) as usize + 0xFF00;
-                self.reg.write8(*dst, bus.bus_read8(address));
+                let address = self.read8(*src) as usize + 0xFF00;
+                let mem = self.bus_read8(address);
+                self.write8(*dst, mem);
             },
 
             // Load the stack pointer with the content of HL.
             LdSpHl => {
-                self.reg.sp = self.reg.read16(Register::HL);
+                self.write16(Register::SP, self.read16(Register::HL));
             },
 
             // Load a register with the value in memory addressed by a 16 bit immediate.
             LdRMI16{dst} => {
                 let address = LittleEndian::read_u16(&data[1..]) as usize;
-                self.reg.write8(*dst, bus.bus_read8(address));
+                let mem = self.bus_read8(address);
+                self.write8(*dst, mem);
             },
 
             // Increment a 16 bit register.
             IncR16{dst} => {
-                let i = self.reg.read16(*dst).wrapping_add(1);
-                self.reg.write16(*dst, i);
+                let i = self.read16(*dst).wrapping_add(1);
+                self.write16(*dst, i);
             },
 
             // Add a signed 8 bit immediate to the stack pointer.
             StkMvI => {
-                let initial = self.reg.sp;
+                let initial = self.read16(Register::SP);
                 let addend = data[1] as i8 as u16;
                 let result = initial.wrapping_add(addend);
-                self.reg.write16(Register::HL, result);
+                self.write16(Register::HL, result);
 
-                self.reg.f = 0;
+                let mut flags = 0;
                 // If the addend was negative.
                 if addend & 0x8000 != 0{
                     if (result & 0xFF) <= (initial & 0xFF)
                     {
-                        self.reg.f |= Regs::CARRY_FLAG;
+                        flags |= Regs::CARRY_FLAG;
                     }
                     if (result & 0xF) <= (initial & 0xF)
                     {
-                        self.reg.f |= Regs::HCARRY_FLAG;
+                        flags |= Regs::HCARRY_FLAG;
                     }
                 } 
                 // The addend was positive.
                 else {
                     if (initial ^ addend) & 0x10 != result & 0x10 {
-                        self.reg.f |= Regs::HCARRY_FLAG;
+                        flags |= Regs::HCARRY_FLAG;
                     }
                     if result & 0xFF < initial & 0xFF {
-                        self.reg.f |= Regs::CARRY_FLAG;
+                        flags |= Regs::CARRY_FLAG;
                     }
                 }
+                self.write8(Register::F, flags);
             },
 
             // Increment an 8 bit register.
             IncR{dst} => {
-                let initial = self.reg.read8(*dst);
-                let result = self.reg.read8(*dst).wrapping_add(1);
-                self.reg.write8(*dst, result);
+                let initial = self.read8(*dst);
+                let result = self.read8(*dst).wrapping_add(1);
+                self.write8(*dst, result);
 
                 // Only the carry flag is retained.
-                self.reg.f &= Regs::CARRY_FLAG;
+                let mut flags = self.read8(Register::F);
+                flags &= Regs::CARRY_FLAG;
 
                 // If there was a half carry
                 if (initial ^ result) & 0x10 > 0 {
-                     self.reg.f |= Regs::HCARRY_FLAG;
+                     flags |= Regs::HCARRY_FLAG;
                 }
                 // If the result was zero
                 if result == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags)
             },
 
             // Increment memory pointed to by register.
             IncM{dst} => {
-                let addr = self.reg.read16(*dst) as usize;
-                let initial = bus.bus_read8(addr);
+                let addr = self.read16(*dst) as usize;
+                let initial = self.bus_read8(addr);
                 let result = initial.wrapping_add(1);
-                bus.bus_write8(addr, result);
+                self.bus_write8(addr, result);
 
-                self.reg.f &= Regs::CARRY_FLAG;
+                let mut flags = self.read8(Register::F);
+                flags &= Regs::CARRY_FLAG;
 
                 // If there was a half carry
                 if (initial ^ result) & 0x10 > 0 {
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                    flags |= Regs::HCARRY_FLAG;
                 }
                 // If the result was zero
                 if result == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
             
             // Decrement an 8 bit register
             DecR{dst} => {
-                let initial = self.reg.read8(*dst);
+                let initial = self.read8(*dst);
                 let result = initial.wrapping_sub(1);
-                self.reg.write8(*dst, result);
-                // Preserve the carry flaga and set the sub flag
-                self.reg.f &= Regs::CARRY_FLAG;
-                self.reg.f |= Regs::SUB_FLAG;
+                self.write8(*dst, result);
+                // Preserve the carry flag and set the sub flag
+                let mut flags = self.read8(Register::F);
+                flags &= Regs::CARRY_FLAG;
+                flags |= Regs::SUB_FLAG;
 
                 // Set zero flag if needed.
                 if result == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG
+                    flags |= Regs::ZERO_FLAG
                 }
 
                 // set the half carry flag if needed.
                 if  (initial ^ result) & 0x10 > 0 {
-                    self.reg.f |= Regs::HCARRY_FLAG
+                    flags |= Regs::HCARRY_FLAG
                 }
+                self.write8(Register::F, flags);
             },
 
             // Decrement a 16 bit register
             DecR16{dst} => {
-                let i = self.reg.read16(*dst).wrapping_sub(1);
-                self.reg.write16(*dst, i);
+                let i = self.read16(*dst).wrapping_sub(1);
+                self.write16(*dst, i);
             },
 
             // Decrement a memory location addressed by 16 bit register dst
             DecM{dst} => {
-                let addr = self.reg.read16(*dst) as usize;
-                let initial = bus.bus_read8(addr);
+                let addr = self.read16(*dst) as usize;
+                let initial = self.bus_read8(addr);
                 let result = initial.wrapping_sub(1);
-                bus.bus_write8(addr, result);
+                self.bus_write8(addr, result);
 
                 // Preserve the carry flaga and set the sub flag
-                self.reg.f &= Regs::CARRY_FLAG;
-                self.reg.f |= Regs::SUB_FLAG;
+                let mut flags = self.read8(Register::F);
+                flags &= Regs::CARRY_FLAG;
+                flags |= Regs::SUB_FLAG;
 
                 // Set zero flag if needed.
                 if result == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG
+                    flags |= Regs::ZERO_FLAG
                 }
 
                 // set the half carry flag if needed.
                 if  (initial ^ result) & 0x10 > 0 {
-                    self.reg.f |= Regs::HCARRY_FLAG
+                    flags |= Regs::HCARRY_FLAG
                 }
+
+                self.write8(Register::F, flags);
             },
 
             // Rotate A once to the left, and carry bit 7 into the carry flag.
             Rlca => {
-                self.reg.a = self.reg.a.rotate_left(1);
-                self.reg.f = 
-                if self.reg.a & 0x01 == 1{
+                let a = self.read8(Register::A).rotate_left(1);
+                self.write8(Register::A, a);
+                let flags = 
+                if a & 0x01 == 1{
                     Regs::CARRY_FLAG
-                } else {0}
+                } else {0};
+                self.write8(Register::F, flags);
             },
-
 
             // Rotate A once to the right and carry bit 0 into the carry flag.
             Rrca => {
-                self.reg.a = self.reg.a.rotate_right(1);
-                self.reg.f = 
-                    if self.reg.a & 0x80 == 0x80 {
+                let a = self.read8(Register::A).rotate_right(1);
+                self.write8(Register::A, a);
+                let flags = 
+                    if a & 0x80 == 0x80 {
                         Regs::CARRY_FLAG
                     } else {
                         0
-                    }
+                    };
+                self.write8(Register::F, flags);
             },
 
             // // Add two 16 bit registers.
             AddR16R16{dst, src} => {
-                let initial = self.reg.read16(*dst);
-                let addend = self.reg.read16(*src);
-                let result = initial.wrapping_add(self.reg.read16(*src));
-                self.reg.write16(*dst, result);
+                let initial = self.read16(*dst);
+                let addend = self.read16(*src);
+                let result = initial.wrapping_add(self.read16(*src));
+                self.write16(*dst, result);
 
                 // Zero flag is preserved.
-                self.reg.f &= Regs::ZERO_FLAG;
+                let mut flags = self.read8(Register::F);
+                flags &= Regs::ZERO_FLAG;
 
                 // Half carry only occurs on most significant byte.
                 if (initial ^ addend) & 0x1000 != result & 0x1000 {
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                    flags |= Regs::HCARRY_FLAG;
                 }
                 // Set carry flag if needed.
                 if result < initial {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
 
             AddR16I{dst} => {
-                let initial = self.reg.read16(*dst);
+                let initial = self.read16(*dst);
                 let addend = data[1] as i8 as u16;
                 let result = initial.wrapping_add(addend);
-                self.reg.write16(*dst, result);
+                self.write16(*dst, result);
 
-                self.reg.f = 0;
+                let mut flags = 0;
                 // If the addend was negative.
                 if addend & 0x8000 != 0{
                     if (result & 0xFF) <= (initial & 0xFF)
                     {
-                        self.reg.f |= Regs::CARRY_FLAG;
+                        flags |= Regs::CARRY_FLAG;
                     }
                     if (result & 0xF) <= (initial & 0xF)
                     {
-                        self.reg.f |= Regs::HCARRY_FLAG;
+                        flags |= Regs::HCARRY_FLAG;
                     }
                 } 
                 // The addend was positive.
                 else {
                     if (initial ^ addend) & 0x10 != result & 0x10 {
-                        self.reg.f |= Regs::HCARRY_FLAG;
+                        flags |= Regs::HCARRY_FLAG;
                     }
                     if result & 0xFF < initial & 0xFF {
-                        self.reg.f |= Regs::CARRY_FLAG;
+                        flags |= Regs::CARRY_FLAG;
                     }
                 }
+                self.write8(Register::F, flags);
             },
 
             AddR{src} => {
-                let initial = self.reg.a;
-                let addend = self.reg.read8(*src);
-                self.reg.a  = self.reg.a.wrapping_add(addend);
+                let initial = self.read8(Register::A);
+                let addend = self.read8(*src);
+                self.write8(Register::A, initial.wrapping_add(addend));
                 
-                self.reg.f = 0;
+                let mut flags = 0;
 
                 // Check for carry flag
-                if self.reg.a < initial {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                if self.read8(Register::A) < initial {
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the half carry flag
-                if (initial ^ addend) & 0x10 != (self.reg.a & 0x10) {
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                if (initial ^ addend) & 0x10 != (self.read8(Register::A) & 0x10) {
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Check for the zero flag
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                if self.read8(Register::A) == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             AddCR{src} => {
-                let initial = self.reg.a as u16;
-                let addend_a = self.reg.read8(*src) as u16;
-                let addend_b = (self.reg.f & Regs::CARRY_FLAG) as u16 >> 4;
-
-                self.reg.f = 0;
+                let initial = self.read8(Register::A) as u16;
+                let addend_a = self.read8(*src) as u16;
+                let addend_b = (self.read8(Register::F) & Regs::CARRY_FLAG) as u16 >> 4;
 
                 let result = initial + addend_a + addend_b;
-                self.reg.a = result as u8;
+                self.write8(Register::A, result as u8);
+
+                let mut flags = 0;
 
                 // Check for half carry.
                 if (initial ^ addend_a) & 0x10 != (result & 0x10){
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Set carry if combined value overflows.
                 if result > 0xFF  {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the zero flag
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                if self.read8(Register::A) == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
 
             AddM => {
-                let initial = self.reg.a;
-                let addend = bus.bus_read8(self.reg.read16(Register::HL) as usize);
-                self.reg.a  = self.reg.a.wrapping_add(addend);
+                let initial = self.read8(Register::A);
+                let addend = self.bus_read8(self.read16(Register::HL) as usize);
+                let result = initial.wrapping_add(addend);
+                self.write8(Register::A, result);
                 
                 // clear flags
-                self.reg.f = 0;
+                let mut flags = 0;
 
                 // Check for carry flag
-                if self.reg.a < initial {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                if result < initial {
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the half carry flag
-                if (initial ^ addend) & 0x10 != (self.reg.a & 0x10) {
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                if (initial ^ addend) & 0x10 != (result & 0x10) {
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Check for the zero flag
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                if result == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
 
             AddI => {
-                let initial = self.reg.a;
+                let initial = self.read8(Register::A);
                 let addend = data[1];
-                self.reg.a  = self.reg.a.wrapping_add(addend);
+                let result = initial.wrapping_add(addend);
+                self.write8(Register::A, result);
                 
                 // clear flags
-                self.reg.f = 0;
+                let mut flags = 0;
 
                 // Check for carry flag
-                if self.reg.a < initial {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                if result < initial {
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the half carry flag
-                if (initial ^ addend) & 0x10 != (self.reg.a & 0x10) {
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                if (initial ^ addend) & 0x10 != (result & 0x10) {
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Check for the zero flag
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                if result == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             AddCM => {
-                let initial = self.reg.a as u16;
-                let addend_a =bus.bus_read8(self.reg.read16(Register::HL) as usize) as u16;
-                let addend_b = (self.reg.f & Regs::CARRY_FLAG) as u16 >> 4;
+                let initial = self.read8(Register::A) as u16;
+                let addend_a =self.bus_read8(self.read16(Register::HL) as usize) as u16;
+                let addend_b = (self.read8(Register::F) & Regs::CARRY_FLAG) as u16 >> 4;
 
-                self.reg.f = 0;
+                let result = (initial + addend_a + addend_b);
+                self.write8(Register::A, result as u8);
 
-                let result = initial + addend_a + addend_b;
-                self.reg.a = result as u8;
+                let mut flags = 0;
 
                 // Check for half carry.
                 if (initial ^ addend_a) & 0x10 != (result & 0x10){
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Set carry if combined value overflows.
                 if result > 0xFF  {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the zero flag
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                if result as u8 == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             AddCI => {
-                let initial = self.reg.a as u16;
+                let initial = self.read8(Register::A) as u16;
                 let addend_a = data[1] as u16;
-                let addend_b = (self.reg.f & Regs::CARRY_FLAG) as u16 >> 4;
+                let addend_b = (self.read8(Register::F) & Regs::CARRY_FLAG) as u16 >> 4;
 
-                self.reg.f = 0;
 
                 let result = initial + addend_a + addend_b;
-                self.reg.a = result as u8;
+                self.write8(Register::A, result as u8);
+
+                let mut flags = 0;
 
                 // Check for half carry.
                 if (initial ^ addend_a) & 0x10 != (result & 0x10){
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Set carry if combined value overflows.
                 if result > 0xFF  {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the zero flag
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                if result as u8 == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             SubR{src} => {
-                let minuend = self.reg.a;
-                let sub = self.reg.read8(*src);
-                self.reg.a = self.reg.a.wrapping_sub(sub);
+                let minuend = self.read8(Register::A);
+                let sub = self.read8(*src);
+                let result =  minuend.wrapping_sub(sub);
+                self.write8(Register::A, result);
 
-                self.reg.f = Regs::SUB_FLAG;
+                let mut flags = Regs::SUB_FLAG;
 
                 // Check for carry flag
-                if self.reg.a > minuend {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                if result > minuend {
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the half carry flag
-                if (self.reg.a << 4) > (minuend << 4){
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                if (result << 4) > (minuend << 4){
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Check for the zero flag
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                if result == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             SubI => {
-                let minuend = self.reg.a;
+                let minuend = self.read8(Register::A);
                 let sub = data[1];
-                self.reg.a = self.reg.a.wrapping_sub(sub);
+                let result = minuend.wrapping_sub(sub);
+                self.write8(Register::A, result);
 
-                self.reg.f = Regs::SUB_FLAG;
+                let mut flags = Regs::SUB_FLAG;
 
                 // Check for carry flag
-                if self.reg.a > minuend {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                if result > minuend {
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the half carry flag
-                if (self.reg.a << 4) > (minuend << 4){
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                if (result << 4) > (minuend << 4){
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Check for the zero flag
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                if result == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             SubM => {
-                let minuend = self.reg.a;
-                let sub = bus.bus_read8(self.reg.read16(Register::HL) as usize);
-                self.reg.a = self.reg.a.wrapping_sub(sub);
+                let minuend = self.read8(Register::A);
+                let sub = self.bus_read8(self.read16(Register::HL) as usize);
+                let result = minuend.wrapping_sub(sub);
+                self.write8(Register::A, result);
 
-                self.reg.f = Regs::SUB_FLAG;
+                let mut flags = Regs::SUB_FLAG;
 
                 // Check for carry flag
-                if self.reg.a > minuend {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                if result > minuend {
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the half carry flag
-                if (self.reg.a << 4) > (minuend << 4){
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                if (result << 4) > (minuend << 4){
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Check for the zero flag
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                if result == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             SbcR {src} => {
-                self.subc(self.reg.read8(*src));
+                self.subc(self.read8(*src));
             }
 
             SbcM => {
-                self.subc(bus.bus_read8(self.reg.read16(Register::HL) as usize));
+                let mem = self.bus_read8(self.read16(Register::HL) as usize);
+                self.subc(mem);
             },
 
             SbcI => {
@@ -1109,275 +1171,327 @@ impl Cpu {
             }
 
             AndR{src} => {
-                self.reg.a &= self.reg.read8(*src);
-                self.reg.f = Regs::HCARRY_FLAG;
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                let a = self.read8(Register::A) & self.read8(*src);
+                self.write8(Register::A, a);
+                let mut flags = Regs::HCARRY_FLAG;
+                if a == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             AndM => {
-                self.reg.a &= bus.bus_read8(self.reg.read16(Register::HL) as usize);
-                self.reg.f = Regs::HCARRY_FLAG;
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                let a = self.read8(Register::A) 
+                    & self.bus_read8(self.read16(Register::HL) as usize);
+                self.write8(Register::A, a);
+                let mut flags = Regs::HCARRY_FLAG;
+                if a == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
 
             AndI => {
-                self.reg.a &= data[1];
-                self.reg.f = Regs::HCARRY_FLAG;
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                let a = self.read8(Register::A) & data[1];
+                self.write8(Register::A, a);
+                let mut flags = Regs::HCARRY_FLAG;
+                if a == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
 
             XorR{src} => {
-                self.reg.a ^= self.reg.read8(*src);
-                self.reg.f = 0;
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                let a = self.read8(Register::A) ^ self.read8(*src);
+                self.write8(Register::A, a);
+                let mut flags = 0;
+                if a == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             XorM => {
-                self.reg.a ^= bus.bus_read8(self.reg.read16(Register::HL) as usize);
-                self.reg.f = 0;
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                let a = self.read8(Register::A) ^ self.bus_read8(self.read16(Register::HL) as usize);
+                self.write8(Register::A, a);
+                let mut flags = 0;
+                if a == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             XorI => {
-                self.reg.a ^= data[1];
-                self.reg.f = 0;
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                let a = self.read8(Register::A) ^ data[1];
+                self.write8(Register::A, a);
+                let mut flags = 0;
+                if a == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
 
             OrR{src} => {
-                self.reg.a |= self.reg.read8(*src);
-                self.reg.f = 0;
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                let a = self.read8(Register::A) | self.read8(*src);
+                self.write8(Register::A, a);
+                let mut flags = 0;
+                if a == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             OrM => {
-                self.reg.a |= bus.bus_read8(self.reg.read16(Register::HL) as usize);
-                self.reg.f = 0;
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                let a = self.read8(Register::A) | self.bus_read8(self.read16(Register::HL) as usize);
+                self.write8(Register::A, a);
+                let mut flags = 0;
+                if a == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
 
             OrI => {
-                self.reg.a |= data[1];
-                self.reg.f = 0;
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                let a= self.read8(Register::A) | data[1];
+                self.write8(Register::A, a);
+                let mut flags = 0;
+                if a == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             }
 
             CpR{src} => {
-                let minuend = self.reg.a;
-                let sub = self.reg.read8(*src);
-                let result = self.reg.a.wrapping_sub(sub);
+                let minuend = self.read8(Register::A);
+                let sub = self.read8(*src);
+                let result = minuend.wrapping_sub(sub);
 
-                self.reg.f = Regs::SUB_FLAG;
+                let mut flags = Regs::SUB_FLAG;
 
                 // Check for carry flag
                 if result > minuend {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the half carry flag
                 if (result << 4) > (minuend << 4){
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Check for the zero flag
                 if result == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                    flags |= Regs::ZERO_FLAG;
                 }
+
+                self.write8(Register::F, flags);
             }
 
             CpM => {
-                let minuend = self.reg.a;
-                let sub = bus.bus_read8(self.reg.read16(Register::HL) as usize);
-                let result = self.reg.a.wrapping_sub(sub);
+                let minuend = self.read8(Register::A);
+                let sub = self.bus_read8(self.read16(Register::HL) as usize);
+                let result = minuend.wrapping_sub(sub);
 
-                self.reg.f = Regs::SUB_FLAG;
+                let mut flags = Regs::SUB_FLAG;
 
                 // Check for carry flag
                 if result > minuend {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the half carry flag
                 if (result << 4) > (minuend << 4){
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Check for the zero flag
                 if result == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                    flags |= Regs::ZERO_FLAG;
                 }
+
+                self.write8(Register::F, flags);
             }
 
             CpI => {
-                let minuend = self.reg.a;
+                let minuend = self.read8(Register::A);
                 let sub = data[1];
-                let result = self.reg.a.wrapping_sub(sub);
+                let result = minuend.wrapping_sub(sub);
 
-                self.reg.f = Regs::SUB_FLAG;
+                let mut flags = Regs::SUB_FLAG;
 
                 // Check for carry flag
                 if result > minuend {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
 
                 // Check for the half carry flag
                 if (result << 4) > (minuend << 4){
-                    self.reg.f |= Regs::HCARRY_FLAG;
+                    flags |= Regs::HCARRY_FLAG;
                 }
 
                 // Check for the zero flag
                 if result == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                    flags |= Regs::ZERO_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
 
             Rla => {
+                let mut flags = self.read8(Register::F);
                 // Determine the carry in for bit zero.
-                let carry_in = (self.reg.f & Regs::CARRY_FLAG != 0) as u8;
+                let carry_in = (flags & Regs::CARRY_FLAG != 0) as u8;
                 // Determine if the carry flag should be set.
-                self.reg.f = 
-                    if self.reg.a & 0x80 > 0 {Regs::CARRY_FLAG}
+                let mut a = self.read8(Register::A);
+                flags = 
+                    if a & 0x80 > 0 {Regs::CARRY_FLAG}
                     else {0};
 
                 // Shift A over, then OR in the bottom bit.
-                self.reg.a <<= 1;
-                self.reg.a |= carry_in;
+                a <<= 1;
+                a |= carry_in;
+                self.write8(Register::A, a);
+                self.write8(Register::F, flags);
             },
 
             Rra => {
-                let carry_in = (self.reg.f & Regs::CARRY_FLAG) << 3;
-                self.reg.f = (self.reg.a & 0x01) << 4;
-                self.reg.a >>= 1;
-                self.reg.a |= carry_in;
+                let mut flags = self.read8(Register::F);
+                let carry_in = (flags & Regs::CARRY_FLAG) << 3;
+                let mut a = self.read8(Register::A);
+                flags = (a & 0x01) << 4;
+                a >>= 1;
+                a |= carry_in;
+                self.write8(Register::A, a);
+                self.write8(Register::F, flags);
             },
 
             Jr{cond} => {
                 if self.test_condition(*cond) {
                     // get the signed jump offset, then add it to the program counter.
                     let jump_offset = data[1] as i8;
-                    self.reg.pc = self.reg.pc.wrapping_add(jump_offset as u16);
-                    self.busy_cycles += 1;
+                    let pc = self.read16(Register::PC).wrapping_add(jump_offset as u16);
+                    self.write16(Register::PC, pc);
+                    self.write_busy_cycles(self.read_busy_cycles() + 1);
                 }
             },
 
             Jp{cond} => {
                 if self.test_condition(*cond){
-                    self.reg.pc = LittleEndian::read_u16(&data[1..]);
-                    self.busy_cycles += 1;
+                    self.write16(Register::PC, LittleEndian::read_u16(&data[1..]));
+                    self.write_busy_cycles(self.read_busy_cycles() + 1);
                 }
             },
 
             JpHL => {
-                self.reg.pc = self.reg.read16(Register::HL);
+                self.write16(Register::PC, self.read16(Register::HL));
             },
 
             Call{cond} => {
                 if self.test_condition(*cond) {
-                    self.reg.sp = self.reg.sp.wrapping_sub(2);
-                    bus.bus_write16(self.reg.sp as usize, self.reg.pc);
-                    self.reg.pc = LittleEndian::read_u16(&data[1..]);
-                    self.busy_cycles += 3;
+                    let sp = self.read16(Register::SP).wrapping_sub(2);
+                    self.write16(Register::SP, sp);
+                    let mut pc = self.read16(Register::PC);
+                    self.bus_write16(sp as usize, pc);
+                    pc = LittleEndian::read_u16(&data[1..]);
+                    self.write16(Register::PC, pc);
+                    self.write_busy_cycles(self.read_busy_cycles() + 3);
                 }
             },
 
             Ret{cond} => {
                 if self.test_condition(*cond) {
-                    let target = bus.bus_read16(self.reg.sp as usize);
-                    self.reg.pc = target;
-                    self.reg.sp = self.reg.sp.wrapping_add(2);
-                    self.busy_cycles += 3;
+                    let mut sp = self.read16(Register::SP);
+                    let target = self.bus_read16(sp as usize);
+                    self.write16(Register::PC, target);
+                    sp = sp.wrapping_add(2);
+                    self.write16(Register::SP, sp);
+                    self.write_busy_cycles(self.read_busy_cycles() + 3);
                 }
             },
 
             Reti => {
                 // Pop the stack and jump to the address.
-                let target = bus.bus_read16(self.reg.sp as usize);
-                self.reg.pc = target;
-                self.reg.sp += 2;
+                let mut sp = self.read16(Register::SP);
+                let target = self.bus_read16(sp as usize);
+                self.write16(Register::PC, target);
+                sp = sp.wrapping_add(2);
+                self.write16(Register::SP, sp);
 
                 // Enable interrupts
-                self.isr_en = true;
+                self.write_isr_en(true);
             },
 
             Rst{index} => {
                 // Push the PC to the stack.
-                self.reg.sp = self.reg.sp.wrapping_sub(2);
-                bus.bus_write16(self.reg.sp as usize, self.reg.pc);
+                let sp =  self.read16(Register::SP).wrapping_sub(2);
+                self.write16(Register::SP, sp);
+                let pc =  self.read16(Register::PC);
+                self.bus_write16(sp as usize, pc);
                 // Jump to the index location.
-                self.reg.pc = *index as u16 * 8;
+                self.write16(Register::PC, *index as u16 * 8);
             },
 
             LdMR16Mv{add} => {
-                let addr = self.reg.read16(Register::HL);
-                bus.bus_write8(addr as usize, self.reg.a);
-                self.reg.write16(Register::HL, addr.wrapping_add(*add as i16 as u16));
+                let addr = self.read16(Register::HL);
+                self.bus_write8(addr as usize, self.read8(Register::A));
+                self.write16(Register::HL, addr.wrapping_add(*add as i16 as u16));
             }
 
             LdRMMv{add} => {
-                let addr = self.reg.read16(Register::HL);
-                self.reg.a = bus.bus_read8(addr as usize);
-                self.reg.write16(Register::HL, addr.wrapping_add(*add as i16 as u16));
+                let addr = self.read16(Register::HL);
+                let mem =  self.bus_read8(addr as usize);
+                self.write8(Register::A, mem);
+                self.write16(Register::HL, addr.wrapping_add(*add as i16 as u16));
             },
 
             LdMI{dst} => {
-                let addr= self.reg.read16(*dst) as usize;
-                bus.bus_write8(addr, data[1]);
+                let addr= self.read16(*dst) as usize;
+                self.bus_write8(addr, data[1]);
             },
 
             LdMR{dst, src} =>{
-                let addr = self.reg.read16(*dst) as usize;
-                bus.bus_write8(addr, self.reg.read8(*src));
+                let addr = self.read16(*dst) as usize;
+                self.bus_write8(addr, self.read8(*src));
             },
 
             Cpl => {
-                self.reg.a ^= 0xFF;
-                self.reg.f |= Regs::SUB_FLAG | Regs::HCARRY_FLAG;
+                self.write8(Register::A,
+                    self.read8(Register::A) ^ 0xFF);
+                self.write8(Register::F,
+                    self.read8(Register::F) | Regs::SUB_FLAG | Regs::HCARRY_FLAG);
             },
 
             Scf => {
-                self.reg.f &= Regs::ZERO_FLAG;
-                self.reg.f |= Regs::CARRY_FLAG;
+                let mut f = self.read8(Register::F);
+                f &= Regs::ZERO_FLAG;
+                f |= Regs::CARRY_FLAG;
+                self.write8(Register::F, f);
             },
 
             Ccf => {
-                self.reg.f &= Regs::ZERO_FLAG | Regs::CARRY_FLAG;
-                self.reg.f ^= Regs::CARRY_FLAG;
+                let mut f = self.read8(Register::F);
+                f &= Regs::ZERO_FLAG | Regs::CARRY_FLAG;
+                f ^= Regs::CARRY_FLAG;
+                self.write8(Register::F, f);
             },
 
             Pop{dst} => {
-                self.reg.write16(*dst, bus.bus_read16(self.reg.sp as usize));
-                self.reg.sp += 2;
+                let sp = self.read16(Register::SP);
+                let mem = self.bus_read16(sp as usize);
+                self.write16(*dst, mem);
+                self.write16(Register::SP, sp.wrapping_add(2));
             },
 
             Push{src} => {
-                self.reg.sp = self.reg.sp.wrapping_sub(2);
-                bus.bus_write16(self.reg.sp as usize, self.reg.read16(*src));
+                let sp = self.read16(Register::SP).wrapping_sub(2);
+                self.write16(Register::SP, sp);
+                self.bus_write16(sp as usize, self.read16(*src));
             },
 
             Di => {
-                self.isr_en = false;
+                self.write_isr_en(false);
             },
 
             Ei => {
-                self.isr_en = true;
+                self.write_isr_en(true);
             }
 
             //0xCB instructions.
@@ -1466,241 +1580,328 @@ impl Cpu {
                     };
 
                 // Execute the decoded operation.
-                self.execute_operation(bus, data, &operation);
+                self.execute_operation(data, &operation);
             }
 
             RlcR{src} => {
-                let val = self.reg.read8(*src);
+                let val = self.read8(*src);
 
                 // Clear, then set the zero flag if needed.
-                self.reg.f = 
+                let mut flags = 
                     if val == 0 {Regs::ZERO_FLAG}
                     else {0};
                 
-                self.reg.write8(*src, val.rotate_left(1));
+                self.write8(*src, val.rotate_left(1));
 
                 // Check for the carry flag
                 if (val & 0x80) != 0 {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
 
             RlcM => {
-                let addr = self.reg.read16(Register::HL) as usize;
-                let val = bus.bus_read8(addr);
+                let addr = self.read16(Register::HL) as usize;
+                let val = self.bus_read8(addr);
 
                 // Clear, then set the zero flag if needed.
-                self.reg.f = 
+                let mut flags = 
                     if val == 0 {Regs::ZERO_FLAG}
                     else {0};
                 
-                bus.bus_write8(addr, val.rotate_left(1));
+                self.bus_write8(addr, val.rotate_left(1));
 
                 // Check for the carry flag
                 if (val & 0x80) != 0 {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
+                self.write8(Register::F, flags);
 
-                self.busy_cycles += 2;
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             },
 
             RrcR{src} => {
-                let val = self.reg.read8(*src);
+                let val = self.read8(*src);
 
                 // Clear, then set the zero flag if needed.
-                self.reg.f = 
+                let mut flags = 
                     if val == 0 {Regs::ZERO_FLAG}
                     else {0};
                 
-                self.reg.write8(*src, val.rotate_right(1));
+                self.write8(*src, val.rotate_right(1));
 
                 // Check for the carry flag
                 if (val & 0x01  ) != 0 {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
+                self.write8(Register::F, flags);
             },
 
             RrcM => {
-                let addr = self.reg.read16(Register::HL) as usize;
-                let val = bus.bus_read8(addr);
+                let addr = self.read16(Register::HL) as usize;
+                let val = self.bus_read8(addr);
 
                 // Clear, then set the zero flag if needed.
-                self.reg.f = 
+                let mut flags = 
                     if val == 0 {Regs::ZERO_FLAG}
                     else {0};
                 
-                bus.bus_write8(addr, val.rotate_right(1));
+                self.bus_write8(addr, val.rotate_right(1));
 
                 // Check for the carry flag
                 if (val & 0x01) != 0 {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
+                self.write8(Register::F, flags);
 
-                self.busy_cycles += 2;
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             },
 
             RlR{src} => {
-                let val = self.rl(self.reg.read8(*src));
-                self.reg.write8(*src, val);
+                let val = self.rl(self.read8(*src));
+                self.write8(*src, val);
             },
 
             RlM => {
-                let addr = self.reg.read16(Register::HL) as usize;
-                let val = self.rl(bus.bus_read8(addr));
-                bus.bus_write8(addr, val);
-                self.busy_cycles += 2;
+                let addr = self.read16(Register::HL) as usize;
+                let mem = self.bus_read8(addr);
+                let val = self.rl(mem);
+                self.bus_write8(addr, val);
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             },
 
             RrR{src} => {
-                let result = self.rr(self.reg.read8(*src));
-                self.reg.write8(*src, result);
+                let result = self.rr(self.read8(*src));
+                self.write8(*src, result);
             },
 
             RrM => {
-                let addr = self.reg.read16(Register::HL) as usize;
-                let result = self.rr(bus.bus_read8(addr));
-                bus.bus_write8(addr, result);
-                self.busy_cycles += 2;
+                let addr = self.read16(Register::HL) as usize;
+                let mem = self.bus_read8(addr);
+                let result = self.rr(mem);
+                self.bus_write8(addr, result);
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             },
 
             SlaR{src} => {
-                let val = self.reg.read8(*src);
+                let val = self.read8(*src);
                 let result = self.sla(val);
-                self.reg.write8( *src, result);
+                self.write8( *src, result);
             },
 
             SlaM => {
-                let addr = self.reg.read16(Register::HL) as usize;
-                let val = bus.bus_read8(addr);
+                let addr = self.read16(Register::HL) as usize;
+                let val = self.bus_read8(addr);
                 let result = self.sla(val);
-                bus.bus_write8(addr, result);
-                self.busy_cycles += 2;
+                self.bus_write8(addr, result);
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             }
 
             SraR{src} => {
-                let val = self.reg.read8(*src);
+                let val = self.read8(*src);
                 let result = self.sra(val);
-                self.reg.write8( *src, result);
+                self.write8( *src, result);
             },
 
             SraM => {
-                let addr = self.reg.read16(Register::HL) as usize;
-                let val = bus.bus_read8(addr);
+                let addr = self.read16(Register::HL) as usize;
+                let val = self.bus_read8(addr);
                 let result = self.sra(val);
-                bus.bus_write8(addr, result);
-                self.busy_cycles += 2;
+                self.bus_write8(addr, result);
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             },
 
             SwapR{src} => {
-                let val = self.reg.read8(*src);
-                self.reg.write8( *src, (val >> 4) | (val << 4));
+                let val = self.read8(*src);
+                self.write8( *src, (val >> 4) | (val << 4));
 
                 // Clear, then set the zero flag if needed.
-                self.reg.f = 
+                self.write8(Register::F,
                     if val == 0 {Regs::ZERO_FLAG}
-                    else {0};
+                    else {0});
             },
 
             SwapM => {
-                let addr = self.reg.read16(Register::HL) as usize;
-                let val = bus.bus_read8(addr);
-                bus.bus_write8(addr, (val >> 4) | (val << 4));
+                let addr = self.read16(Register::HL) as usize;
+                let val = self.bus_read8(addr);
+                self.bus_write8(addr, (val >> 4) | (val << 4));
 
                 // Clear, then set the zero flag if needed.
-                self.reg.f = 
+                self.write8(Register::F, 
                     if val == 0 {Regs::ZERO_FLAG}
-                    else {0};
+                    else {0});
 
-                self.busy_cycles += 2;
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             },
 
             SrlR{src} => {
-                let val = self.reg.read8(*src);
+                let val = self.read8(*src);
                 let result = self.srl(val);
-                self.reg.write8( *src, result);
+                self.write8( *src, result);
             },
 
             SrlM => {
-                let addr = self.reg.read16(Register::HL) as usize;
-                let val = bus.bus_read8(addr);
+                let addr = self.read16(Register::HL) as usize;
+                let val = self.bus_read8(addr);
                 let result = self.srl(val);
-                bus.bus_write8(addr, result);
-                self.busy_cycles += 2;
+                self.bus_write8(addr, result);
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             },
             
             BitR{index, src} => {
-                let val = self.reg.read8(*src);
+                let val = self.read8(*src);
                 self.bit(val, *index);
             },
 
             BitM{index} => {
-                let val = bus.bus_read8(self.reg.read16(Register::HL) as usize);
+                let val = self.bus_read8(self.read16(Register::HL) as usize);
                 self.bit(val, *index);
-                self.busy_cycles += 2;
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             },
 
             ResR{index, src} => {
-                let val = self.reg.read8(*src);
-                self.reg.write8(*src, val & !(1<<index));
+                let val = self.read8(*src);
+                self.write8(*src, val & !(1<<index));
             },
 
             ResM{index} => {
-                let addr = self.reg.read16(Register::HL) as usize;
-                let val = bus.bus_read8(addr);
-                bus.bus_write8(addr, val & !(1<<index));
+                let addr = self.read16(Register::HL) as usize;
+                let val = self.bus_read8(addr);
+                self.bus_write8(addr, val & !(1<<index));
 
-                self.busy_cycles += 2;
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             },
 
             SetR{index, src} => {
-                let val = self.reg.read8(*src);
-                self.reg.write8(*src, val | (1<<index));
+                let val = self.read8(*src);
+                self.write8(*src, val | (1<<index));
             },
 
             SetM{index} => {
-                let addr = self.reg.read16(Register::HL) as usize;
-                let val = bus.bus_read8(addr);
-                bus.bus_write8(addr, val | (1<<index));
-                self.busy_cycles += 2;
+                let addr = self.read16(Register::HL) as usize;
+                let val = self.bus_read8(addr);
+                self.bus_write8(addr, val | (1<<index));
+                self.write_busy_cycles(self.read_busy_cycles() + 2);
             },
 
             Daa => {
-                let sub = self.reg.f & Regs::SUB_FLAG != 0;
+                let mut flags = self.read8(Register::F);
+                let mut a = self.read8(Register::A);
+                let sub = flags & Regs::SUB_FLAG != 0;
                 let mut cflag = false;
 
                 if !sub {  
                     // after an addition, adjust if (half-)carry occurred or if result is out of bounds
-                    if (self.reg.f & Regs::CARRY_FLAG != 0) || (self.reg.a > 0x99) { 
-                        self.reg.a = self.reg.a.wrapping_add(0x60);
+                    if (flags & Regs::CARRY_FLAG != 0) || (a > 0x99) { 
+                        a = a.wrapping_add(0x60);
                         cflag = true;
                     }
-                    if (self.reg.f & Regs::HCARRY_FLAG != 0) || (self.reg.a & 0x0f) > 0x09 {
-                        self.reg.a = self.reg.a.wrapping_add(0x6);
+                    if (flags & Regs::HCARRY_FLAG != 0) || (a & 0x0f) > 0x09 {
+                        a = a.wrapping_add(0x6);
                     }
                 } else {  // after a subtraction, only adjust if (half-)carry occurred
-                    if self.reg.f & Regs::CARRY_FLAG != 0 { 
-                        self.reg.a = self.reg.a.wrapping_sub(0x60);
+                    if flags & Regs::CARRY_FLAG != 0 { 
+                        a = a.wrapping_sub(0x60);
                         cflag = true;
                     }
-                    if self.reg.f & Regs::HCARRY_FLAG != 0 { 
-                        self.reg.a = self.reg.a.wrapping_sub(0x6);
+                    if flags & Regs::HCARRY_FLAG != 0 { 
+                        a = a.wrapping_sub(0x6);
                     }
                 }
 
-                self.reg.f &= Regs::SUB_FLAG;
-                if self.reg.a == 0 {
-                    self.reg.f |= Regs::ZERO_FLAG;
+                flags &= Regs::SUB_FLAG;
+                if a == 0 {
+                    flags |= Regs::ZERO_FLAG;
                 }
                 if cflag {
-                    self.reg.f |= Regs::CARRY_FLAG;
+                    flags |= Regs::CARRY_FLAG;
                 }
+                self.write8(Register::A, a);
+                self.write8(Register::F, flags);
             }
 
             Halt => {
-                self.mode = CpuMode::Halted;
+                self.write_mode(CpuMode::Halted);
             },
         }
     }
+    
+}
+
+pub trait CpuInterface {
+    fn handle_interrupts(&mut self);
+
+    fn update(&mut self) -> u8;
+}
+
+impl <T> CpuInterface for T where T: CpuState + CpuPrivateInterface + BusRW + InterruptStatusInterface
+{
+    /// Handles interrupt processing.
+    /// 
+    /// ### Details
+    /// This must be called before update.
+    fn handle_interrupts(&mut self){
+        if self.update_interrupts()
+        {
+            self.write_busy_cycles(Cpu::ISR_OVERHEAD_CYCLES as u32);
+            self.write_isr_pending(true);
+        }
+    }
+
+    /// Exeuctes a CPU update by exeucting an instruction.
+    /// 
+    /// ### Details
+    /// Executes a single CPU instruction and returns the number of cycles
+    /// needed to complete that operation.
+    /// 
+    /// ### Returns
+    /// The number of cycles used in the update.
+    fn update(&mut self) -> u8
+    {
+        // Handle any pending interrupts
+        if self.read_isr_pending()
+        {
+            self.write_busy_cycles(Cpu::ISR_OVERHEAD_CYCLES as u32);
+            self.write_isr_pending(false);
+        // Not starting an interrupt.
+        } else { 
+        
+            // Execute depending on the current cpu mode.
+            match self.read_mode() {
+                CpuMode::Running => {self.execute_instruction();}
+                CpuMode::Halted => { self.write_busy_cycles(1); }
+                _ => {panic!("Cpu is in an unimplemented mode");}
+            }
+        }
+
+        self.read_busy_cycles() as u8
+    }
+}
+
+impl Cpu {
+    /// The number of cycles needed before an ISR can start
+    const ISR_OVERHEAD_CYCLES:u8 = 5;
+    const VBLANK_ISR_ADDR:u16 = 0x40;
+    const LCD_ISR_ADDR:u16    = 0x48;
+    const TIMER_ISR_ADDR:u16  = 0x50;
+    const SERIAL_ISR_ADDR:u16 = 0x58;
+    const JOYPAD_ISR_ADDR:u16 = 0x60;
+
+    /// Constructs a new CPU instance
+    /// 
+    /// ## Details
+    /// Zero initializes everything and sets the mode to Running.
+    pub fn new()->Cpu {
+        Cpu {
+            reg:Regs::new(),
+            busy_cycles: 0,
+            isr_en: false,
+            isr_pending: false,
+            mode: CpuMode::Running,
+        }
+    }
+
+
 
 }
 
@@ -2390,11 +2591,93 @@ const INSTRUCTION_TABLE: [Instruction;256] = [
 mod test {
     use super::*;
     use crate::bus::{BusRW};
+    use crate::interrupt::InterruptStatusState;
     use crate::ram::Ram;
 
     struct TestPack {
         cpu: Cpu,
         ram: Ram<0x10000>,
+        is: InterruptStatus
+    }
+
+    impl BusRW for TestPack {
+        fn bus_read8(&mut self, addr: usize) -> u8 {
+            match addr {
+                0xFF0F..=0xFF0F => {self.is.bus_read8(addr)}
+                0xFFFF..=0xFFFF => {self.is.bus_read8(addr)}
+                _ => self.ram.bus_read8(addr)
+            }
+        }
+
+        fn bus_write8(&mut self, addr: usize, value: u8) {
+            match addr {
+                0xFF0F..=0xFF0F => {self.is.bus_write8(addr, value)}
+                0xFFFF..=0xFFFF => {self.is.bus_write8(addr, value)}
+                _ => self.ram.bus_write8(addr, value)
+            }
+        }
+    }
+
+    impl RegsState for TestPack {
+        fn read8(&self, reg: Register) -> u8 {
+            self.cpu.reg.read8(reg)
+        }
+    
+        fn write8(&mut self, reg: Register, value: u8) {
+            self.cpu.reg.write8(reg, value);
+        }
+    
+        fn read16(&self, reg: Register) -> u16 {
+            self.cpu.reg.read16(reg)
+        }
+    
+        fn write16(&mut self, reg: Register, value: u16) {
+            self.cpu.reg.write16(reg, value);
+        }
+    }
+
+    impl CpuState for TestPack {
+        fn read_busy_cycles(&self) -> u32 {
+            self.cpu.read_busy_cycles()
+        }
+    
+        fn write_busy_cycles(&mut self, value: u32) {
+            self.cpu.write_busy_cycles(value);
+        }
+    
+        fn read_isr_en(&self) -> bool {
+            self.cpu.read_isr_en()
+        }
+    
+        fn write_isr_en(&mut self, value:bool) {
+            self.cpu.write_isr_en(value);
+        }
+    
+        fn read_isr_pending(&self) -> bool {
+            self.cpu.read_isr_pending()
+        }
+    
+        fn write_isr_pending(&mut self, value: bool) {
+            self.cpu.write_isr_pending(value);
+        }
+    
+        fn read_mode(&self) -> CpuMode {
+            self.cpu.read_mode()
+        }
+    
+        fn write_mode(&mut self, value:CpuMode) {
+            self.cpu.write_mode(value);
+        }
+    }
+
+    impl InterruptStatusState for TestPack {
+        fn read_reg(&self, reg:crate::interrupt::IsrReg) -> u8 {
+            self.is.read_reg(reg)
+        }
+    
+        fn write_reg(&mut self, reg:crate::interrupt::IsrReg, value: u8) {
+            self.is.write_reg(reg, value);
+        }
     }
 
     #[derive(Clone, Copy)]
@@ -2409,13 +2692,15 @@ mod test {
             TestPack{
                 cpu: Cpu::new(),
                 ram: Ram::new(0),
+                is: InterruptStatus::new()
             }
         }
 
-        /// Executes an instruction on the CPU
-        fn execute_instruction(&mut self) {
-            self.cpu.execute_instruction(&mut self.ram);
-        }
+        // /// Executes an instruction on the CPU
+        // fn execute_instruction(&mut self) {
+        //     self.cpu.execute_instruction(&mut self.ram);
+        //     self.ex
+        // }
 
         /// Checks the number of busy cycles on the cpu.
         fn check_cycles(&self, expected: u8) {
@@ -2565,57 +2850,53 @@ mod test {
 
     fn test_op_ldR16I16(inst: &[u8], dst:Register, value:u16)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 3);
-        assert_eq!(cpu.reg.read16(dst), value);
+        assert_eq!(tp.cpu.reg.pc, 3);
+        assert_eq!(tp.cpu.reg.read16(dst), value);
     }
 
     fn test_op_ldMR16(inst: &[u8], dst:Register, src:Register, addr:u16, value:u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
-        load_into_ram(&mut ram, &inst);
+        load_into_ram(&mut tp.ram, &inst);
 
-        cpu.reg.write16(dst, addr);
-        cpu.reg.write8(src, value);
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.write16(dst, addr);
+        tp.cpu.reg.write8(src, value);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(ram.bus_read8(addr as usize), value);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.ram.bus_read8(addr as usize), value);
     }
 
     fn test_op_ldRR(inst: &[u8], dst:Register, src:Register)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
-        load_into_ram(&mut ram, &inst);
+        load_into_ram(&mut tp.ram, &inst);
 
         let value = 0x55;
-        cpu.reg.write8(dst, 0xAA);
-        cpu.reg.write8(src, value);
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.write8(dst, 0xAA);
+        tp.cpu.reg.write8(src, value);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read8(dst), value);
-        assert_eq!(cpu.reg.read8(src), value);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read8(dst), value);
+        assert_eq!(tp.cpu.reg.read8(src), value);
     }
     
     fn test_op_ldMR(inst: &[u8], dst:Register, src:Register)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
-        load_into_ram(&mut ram, &inst);
+        load_into_ram(&mut tp.ram, &inst);
 
         let address = 0x343;
         let value = match src {
@@ -2623,164 +2904,158 @@ mod test {
             Register::L => 0x43,
             _ => 0xA5
         };
-        cpu.reg.write8(src, value);
-        cpu.reg.write16(dst, address);
+        tp.cpu.reg.write8(src, value);
+        tp.cpu.reg.write16(dst, address);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(ram.bus_read8(address as usize), value);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.bus_read8(address as usize), value);
     }
 
     fn test_op_incR16(inst: &[u8], dst:Register)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
-        load_into_ram(&mut ram, &inst);
-        cpu.reg.write16(dst, 0x1234);
-        let cycles = cpu.execute_instruction(&mut ram);
+        load_into_ram(&mut tp.ram, &inst);
+        tp.cpu.reg.write16(dst, 0x1234);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read16(dst), 0x1235);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read16(dst), 0x1235);
     }
 
     fn test_op_incR(inst: &[u8], dst:Register)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
-        load_into_ram(&mut ram, &inst);
-        cpu.reg.write8(dst, 0xff);
-        let cycles = cpu.execute_instruction(&mut ram);
+        load_into_ram(&mut tp.ram, &inst);
+        tp.cpu.reg.write8(dst, 0xff);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read8(dst), 0x00);
-        assert_eq!(cpu.reg.f, Regs::ZERO_FLAG | Regs::HCARRY_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read8(dst), 0x00);
+        assert_eq!(tp.cpu.reg.f, Regs::ZERO_FLAG | Regs::HCARRY_FLAG);
 
-        cpu.reg.write8(dst, 0x0F);
-        cpu.reg.f = Regs::CARRY_FLAG; // instruction must not modify carry flag.
-        cpu.reg.pc = 0;
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.read8(dst), 0x10);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
+        tp.cpu.reg.write8(dst, 0x0F);
+        tp.cpu.reg.f = Regs::CARRY_FLAG; // instruction must not modify carry flag.
+        tp.cpu.reg.pc = 0;
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.read8(dst), 0x10);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
     }
 
     fn test_op_decR(inst: &[u8], dst:Register)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
-        load_into_ram(&mut ram, &inst);
-        let cycles = cpu.execute_instruction(&mut ram);
+        load_into_ram(&mut tp.ram, &inst);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read8(dst), 0xFF);
-        assert_eq!(cpu.reg.f, Regs::HCARRY_FLAG | Regs::SUB_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read8(dst), 0xFF);
+        assert_eq!(tp.cpu.reg.f, Regs::HCARRY_FLAG | Regs::SUB_FLAG);
 
-        cpu.reg.pc = 0;
-        cpu.reg.write8(dst, 1);
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.read8(dst), 0);
-        assert_eq!(cpu.reg.f, Regs::SUB_FLAG | Regs::ZERO_FLAG);
+        tp.cpu.reg.pc = 0;
+        tp.cpu.reg.write8(dst, 1);
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.read8(dst), 0);
+        assert_eq!(tp.cpu.reg.f, Regs::SUB_FLAG | Regs::ZERO_FLAG);
     }
 
     fn test_op_ldRI(inst: &[u8], dst:Register, value:u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
-        load_into_ram(&mut ram, &inst);
-        let cycles = cpu.execute_instruction(&mut ram);
+        load_into_ram(&mut tp.ram, &inst);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 2);
-        assert_eq!(cpu.reg.read8(dst), value);
+        assert_eq!(tp.cpu.reg.pc, 2);
+        assert_eq!(tp.cpu.reg.read8(dst), value);
     }
 
     fn test_op_addr16r16(inst: &[u8], dst:Register, src:Register )
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
         // Add HL and BC, store in HL
-        load_into_ram(&mut ram, &inst);
-        cpu.reg.write16(dst, 0xFF);
-        cpu.reg.write16(src, 0xFF);
+        load_into_ram(&mut tp.ram, &inst);
+        tp.cpu.reg.write16(dst, 0xFF);
+        tp.cpu.reg.write16(src, 0xFF);
         
-        cpu.reg.f = 0xF0;
-        cpu.reg.write16(dst, 0xFF);
-        cpu.reg.write16(src, 0xFF);
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = 0xF0;
+        tp.cpu.reg.write16(dst, 0xFF);
+        tp.cpu.reg.write16(src, 0xFF);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read16(dst), 0xFF + 0xFF);
-        assert_eq!(cpu.reg.f, Regs::ZERO_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read16(dst), 0xFF + 0xFF);
+        assert_eq!(tp.cpu.reg.f, Regs::ZERO_FLAG);
 
-        cpu.reg.pc = 0;
-        cpu.reg.f = 0;
-        cpu.reg.write16(dst, 0xFFFF);
+        tp.cpu.reg.pc = 0;
+        tp.cpu.reg.f = 0;
+        tp.cpu.reg.write16(dst, 0xFFFF);
 
         // Special case when source and destination registers are the same
         let result = 
             if src != dst {
-                cpu.reg.write16(src, 0x0001);
+                tp.cpu.reg.write16(src, 0x0001);
                 0
             } else {0xFFFE};
         
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.read16(dst), result);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.read16(dst), result);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
     }
 
     fn test_op_add<T>(inst: &[u8], set_src:T, cycle_count:u8)
         where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
-        cpu.reg.a = 1;
-        set_src(&mut cpu, &mut ram, 0);
-        let self_reference = cpu.reg.a != 1;
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
+        tp.cpu.reg.a = 1;
+        set_src(&mut tp.cpu, &mut tp.ram, 0);
+        let self_reference = tp.cpu.reg.a != 1;
 
         // Set all flags, to verify they change
-        cpu.reg.f = 0xFF;
-        cpu.reg.a = 0x00;
-        set_src(&mut cpu, &mut ram, 0);
+        tp.cpu.reg.f = 0xFF;
+        tp.cpu.reg.a = 0x00;
+        set_src(&mut tp.cpu, &mut tp.ram, 0);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
         assert_eq!(cycles, cycle_count);
-        assert_eq!(cpu.reg.pc, inst.len() as u16);
-        assert_eq!(cpu.reg.a, 0);
-        assert_eq!(cpu.reg.f, Regs::ZERO_FLAG);
+        assert_eq!(tp.cpu.reg.pc, inst.len() as u16);
+        assert_eq!(tp.cpu.reg.a, 0);
+        assert_eq!(tp.cpu.reg.f, Regs::ZERO_FLAG);
 
-        cpu = Cpu::new();
-        cpu.reg.a = 0xFF;
+        tp.cpu = Cpu::new();
+        tp.cpu.reg.a = 0xFF;
 
 
         // Deal with case where dst and src are the same.
         let expected = if self_reference == false {
-            set_src(&mut cpu, &mut ram, 0xF);
+            set_src(&mut tp.cpu, &mut tp.ram, 0xF);
             0x0E
         } else { 0xFE };
 
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.a, expected);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.a, expected);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
         
         if self_reference == false
         {
-            cpu = Cpu::new();
-            cpu.reg.a = 0x02;
-            set_src(&mut cpu, &mut ram, 0x2E);
-            cpu.execute_instruction(&mut ram);
-            assert_eq!(cpu.reg.a, 0x30);
-            assert_eq!(cpu.reg.f, Regs::HCARRY_FLAG);
+            tp.cpu = Cpu::new();
+            tp.cpu.reg.a = 0x02;
+            set_src(&mut tp.cpu, &mut tp.ram, 0x2E);
+            tp.execute_instruction();
+            assert_eq!(tp.cpu.reg.a, 0x30);
+            assert_eq!(tp.cpu.reg.f, Regs::HCARRY_FLAG);
         }
     }
 
@@ -2797,27 +3072,26 @@ mod test {
     fn test_op_addc<T>(inst: &[u8], set_src:T, cycle_count:u8)
         where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
-        set_src(&mut cpu, &mut ram, 1);
-        let self_reference = cpu.reg.a != 0;
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
+        set_src(&mut tp.cpu, &mut tp.ram, 1);
+        let self_reference = tp.cpu.reg.a != 0;
 
         // set the carry flag
-        cpu.reg.a = 0;
-        set_src(&mut cpu, &mut ram, 0xFF);
-        cpu.reg.f = Regs::CARRY_FLAG;
+        tp.cpu.reg.a = 0;
+        set_src(&mut tp.cpu, &mut tp.ram, 0xFF);
+        tp.cpu.reg.f = Regs::CARRY_FLAG;
 
         let mut expected = 23;
         if !self_reference{
-            cpu.reg.a = 23; // Just a nonzero value.
+            tp.cpu.reg.a = 23; // Just a nonzero value.
         } else {
             expected = 0xFF;
         }
-        let cycles = cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.pc, inst.len() as u16);
+        let cycles = tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.pc, inst.len() as u16);
         assert_eq!(cycles, cycle_count);
-        assert_eq!(cpu.reg.a, expected);
+        assert_eq!(tp.cpu.reg.a, expected);
     }
 
     fn test_op_addcr(inst: &[u8], src:Register)
@@ -2832,60 +3106,57 @@ mod test {
 
     fn test_op_ldRM(inst: &[u8], dst:Register, src:Register, addr: u16, value: u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
-        load_into_ram(&mut ram, &inst);
+        load_into_ram(&mut tp.ram, &inst);
 
-        ram.bus_write8(addr as usize, value);
-        cpu.reg.write16(src, addr);
+        tp.ram.bus_write8(addr as usize, value);
+        tp.cpu.reg.write16(src, addr);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read8(dst), value);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read8(dst), value);
     }
 
     fn test_op_decR16(inst: &[u8], dst:Register)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
-        load_into_ram(&mut ram, &inst);
+        load_into_ram(&mut tp.ram, &inst);
 
         let flags = 0xF0;
-        cpu.reg.f = flags;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = flags;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read16(dst), 0xFFFF);
-        assert_eq!(cpu.reg.f, flags);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read16(dst), 0xFFFF);
+        assert_eq!(tp.cpu.reg.f, flags);
     }
 
     fn test_op_sub<T>(inst: &[u8], set_src:T, cycle_count:u8)
         where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
         
-        set_src(&mut cpu, &mut ram, 2);
-        let self_reference = cpu.reg.a == 2;
-        cpu.reg.a = if !self_reference {0} else {2};
+        set_src(&mut tp.cpu, &mut tp.ram, 2);
+        let self_reference = tp.cpu.reg.a == 2;
+        tp.cpu.reg.a = if !self_reference {0} else {2};
         let result = if self_reference {0} else {0xFE};
         let expected_flags = if self_reference {
             Regs::ZERO_FLAG |Regs::SUB_FLAG
         } else {
             Regs::CARRY_FLAG | Regs::HCARRY_FLAG | Regs::SUB_FLAG
         };
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, cycle_count);
-        assert_eq!(cpu.reg.pc, inst.len() as u16);
-        assert_eq!(cpu.reg.a, result);
-        assert_eq!(cpu.reg.f, expected_flags);
+        assert_eq!(tp.cpu.reg.pc, inst.len() as u16);
+        assert_eq!(tp.cpu.reg.a, result);
+        assert_eq!(tp.cpu.reg.f, expected_flags);
     }
 
     fn test_op_subr(inst: &[u8], src:Register)
@@ -2901,61 +3172,59 @@ mod test {
     fn test_op_sbc<T>(inst:&[u8], set_src:T, cycles:u8)
         where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, inst);
 
         let init_a = 2;
-        cpu.reg.f = Regs::CARRY_FLAG;
-        cpu.reg.a = init_a;
+        tp.cpu.reg.f = Regs::CARRY_FLAG;
+        tp.cpu.reg.a = init_a;
 
-        set_src(&mut cpu, &mut ram, 1);
-        let self_referenced = cpu.reg.a != init_a;
+        set_src(&mut tp.cpu, &mut tp.ram, 1);
+        let self_referenced = tp.cpu.reg.a != init_a;
 
-
-        let executed_cycles = cpu.execute_instruction(&mut ram);
+        let executed_cycles = tp.execute_instruction();
 
         assert_eq!(executed_cycles, cycles);
-        assert_eq!(cpu.reg.pc, inst.len() as u16);
+        assert_eq!(tp.cpu.reg.pc, inst.len() as u16);
 
         if self_referenced {
             // Self referenced case is 
-            assert_eq!(cpu.reg.a, 255);
-            assert_eq!(cpu.reg.f, Regs::SUB_FLAG | Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
+            assert_eq!(tp.cpu.reg.a, 255);
+            assert_eq!(tp.cpu.reg.f, Regs::SUB_FLAG | Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
         } else {
-            assert_eq!(cpu.reg.a, 0);
-            assert_eq!(cpu.reg.f, Regs::SUB_FLAG | Regs::ZERO_FLAG);
+            assert_eq!(tp.cpu.reg.a, 0);
+            assert_eq!(tp.cpu.reg.f, Regs::SUB_FLAG | Regs::ZERO_FLAG);
         }
 
 
         if self_referenced == false {
             // set carry flag
-            cpu = Cpu::new();
-            cpu.reg.a = 2;
-            cpu.reg.f = Regs::CARRY_FLAG;
-            set_src(&mut cpu, &mut ram, 2);
+            tp.cpu = Cpu::new();
+            tp.cpu.reg.a = 2;
+            tp.cpu.reg.f = Regs::CARRY_FLAG;
+            set_src(&mut tp.cpu, &mut tp.ram, 2);
 
-            cpu.execute_instruction(&mut ram);
+            tp.execute_instruction();
 
-            assert_eq!(cpu.reg.a, 255);
-            assert_eq!(cpu.reg.f, Regs::SUB_FLAG | Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
+            assert_eq!(tp.cpu.reg.a, 255);
+            assert_eq!(tp.cpu.reg.f, Regs::SUB_FLAG | Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
         }
 
         // Carry flag not set, half carry.
         if self_referenced == false {
-            cpu = Cpu::new();
-            cpu.reg.a = 0x11;
-            set_src(&mut cpu, &mut ram, 3);
+            tp.cpu = Cpu::new();
+            tp.cpu.reg.a = 0x11;
+            set_src(&mut tp.cpu, &mut tp.ram, 3);
 
-            cpu.execute_instruction(&mut ram);
+            tp.execute_instruction();
 
-            assert_eq!(cpu.reg.a, 0x0E);
-            assert_eq!(cpu.reg.f, Regs::SUB_FLAG | Regs::HCARRY_FLAG);
+            assert_eq!(tp.cpu.reg.a, 0x0E);
+            assert_eq!(tp.cpu.reg.f, Regs::SUB_FLAG | Regs::HCARRY_FLAG);
         }
 
         // Carry flag not set, no carry
-        cpu = Cpu::new();
-        cpu.reg.a = 0x13;
+        tp.cpu = Cpu::new();
+        tp.cpu.reg.a = 0x13;
         let expected_a = if self_referenced {0} else {0x10};
         let expected_flags = if self_referenced {
             Regs::SUB_FLAG | Regs::ZERO_FLAG
@@ -2963,12 +3232,12 @@ mod test {
             Regs::SUB_FLAG
         };
 
-        set_src(&mut cpu, &mut ram, 3);
+        set_src(&mut tp.cpu, &mut tp.ram, 3);
 
-        cpu.execute_instruction(&mut ram);
+        tp.execute_instruction();
 
-        assert_eq!(cpu.reg.a, expected_a);
-        assert_eq!(cpu.reg.f, expected_flags);
+        assert_eq!(tp.cpu.reg.a, expected_a);
+        assert_eq!(tp.cpu.reg.f, expected_flags);
     }
 
     fn test_op_sbcr(inst: &[u8], src:Register)
@@ -2984,34 +3253,33 @@ mod test {
     fn test_op_and<T>(inst: &[u8], set_src:T, cycleCount:u8)
         where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, inst);
 
         // Evaluates to zero case (except self reference)
-        cpu.reg.a = 0xAA;
-        set_src(&mut cpu, &mut ram, 0x55);
-        let self_referenced = cpu.reg.a != 0xAA;
-        let expected_a = if self_referenced {cpu.reg.a} else {0};
+        tp.cpu.reg.a = 0xAA;
+        set_src(&mut tp.cpu, &mut tp.ram, 0x55);
+        let self_referenced = tp.cpu.reg.a != 0xAA;
+        let expected_a = if self_referenced {tp.cpu.reg.a} else {0};
         let expected_flags = if self_referenced {Regs::HCARRY_FLAG} 
                              else {Regs::HCARRY_FLAG | Regs::ZERO_FLAG};
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
         assert_eq!(cycles, cycleCount);
-        assert_eq!(cpu.reg.pc, inst.len() as u16);
-        assert_eq!(cpu.reg.a, expected_a);
-        assert_eq!(cpu.reg.f, expected_flags);
+        assert_eq!(tp.cpu.reg.pc, inst.len() as u16);
+        assert_eq!(tp.cpu.reg.a, expected_a);
+        assert_eq!(tp.cpu.reg.f, expected_flags);
 
         // Non zero case.
-        cpu = Cpu::new();
-        cpu.reg.a = 0xFF;
-        set_src(&mut cpu, &mut ram, 0x0F);
-        let expected_a = if self_referenced {cpu.reg.a} else {0x0F};
+        tp.cpu = Cpu::new();
+        tp.cpu.reg.a = 0xFF;
+        set_src(&mut tp.cpu, &mut tp.ram, 0x0F);
+        let expected_a = if self_referenced {tp.cpu.reg.a} else {0x0F};
         let expected_flags = Regs::HCARRY_FLAG;
 
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.a, expected_a);
-        assert_eq!(cpu.reg.f, expected_flags);
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.a, expected_a);
+        assert_eq!(tp.cpu.reg.f, expected_flags);
     }
 
     fn test_op_andr(inst: &[u8], src:Register)
@@ -3027,34 +3295,33 @@ mod test {
     fn test_op_xor<T>(inst: &[u8], set_src:T, cycleCount:u8)
         where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, inst);
 
         // Evaluates to zero case (except self reference)
-        cpu.reg.a = 0xAA;
-        set_src(&mut cpu, &mut ram, 0x55);
-        let self_referenced = cpu.reg.a != 0xAA;
+        tp.cpu.reg.a = 0xAA;
+        set_src(&mut tp.cpu, &mut tp.ram, 0x55);
+        let self_referenced = tp.cpu.reg.a != 0xAA;
         let expected_a = if self_referenced {0} else {0xFF};
         let expected_flags = if self_referenced {Regs::ZERO_FLAG} 
                              else {0};
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
         assert_eq!(cycles, cycleCount);
-        assert_eq!(cpu.reg.pc, inst.len() as u16);
-        assert_eq!(cpu.reg.a, expected_a);
-        assert_eq!(cpu.reg.f, expected_flags);
+        assert_eq!(tp.cpu.reg.pc, inst.len() as u16);
+        assert_eq!(tp.cpu.reg.a, expected_a);
+        assert_eq!(tp.cpu.reg.f, expected_flags);
 
         // Non zero case.
-        cpu = Cpu::new();
-        cpu.reg.a = 0xFF;
-        set_src(&mut cpu, &mut ram, 0x0F);
+        tp.cpu = Cpu::new();
+        tp.cpu.reg.a = 0xFF;
+        set_src(&mut tp.cpu, &mut tp.ram, 0x0F);
         let expected_a = if self_referenced {0} else {0xF0};
         let expected_flags = if self_referenced {Regs::ZERO_FLAG} else {0};
 
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.a, expected_a);
-        assert_eq!(cpu.reg.f, expected_flags);
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.a, expected_a);
+        assert_eq!(tp.cpu.reg.f, expected_flags);
     }
 
     fn test_op_xorr(inst: &[u8], src:Register)
@@ -3070,33 +3337,32 @@ mod test {
     fn test_op_or<T>(inst: &[u8], set_src:T, cycleCount:u8)
         where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, inst);
 
         // Evaluates to zero case (except self reference)
-        cpu.reg.a = 0xAA;
-        set_src(&mut cpu, &mut ram, 0x55);
-        let self_referenced = cpu.reg.a != 0xAA;
+        tp.cpu.reg.a = 0xAA;
+        set_src(&mut tp.cpu, &mut tp.ram, 0x55);
+        let self_referenced = tp.cpu.reg.a != 0xAA;
         let expected_a = if self_referenced {0x55} else {0xFF};
         let expected_flags = 0;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
         assert_eq!(cycles, cycleCount);
-        assert_eq!(cpu.reg.pc, inst.len() as u16);
-        assert_eq!(cpu.reg.a, expected_a);
-        assert_eq!(cpu.reg.f, expected_flags);
+        assert_eq!(tp.cpu.reg.pc, inst.len() as u16);
+        assert_eq!(tp.cpu.reg.a, expected_a);
+        assert_eq!(tp.cpu.reg.f, expected_flags);
 
         // Non zero case.
-        cpu = Cpu::new();
-        cpu.reg.a = 0xF0;
-        set_src(&mut cpu, &mut ram, 0x01);
+        tp.cpu = Cpu::new();
+        tp.cpu.reg.a = 0xF0;
+        set_src(&mut tp.cpu, &mut tp.ram, 0x01);
         let expected_a = if self_referenced {0x01} else {0xF1};
         let expected_flags = 0;
 
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.a, expected_a);
-        assert_eq!(cpu.reg.f, expected_flags);
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.a, expected_a);
+        assert_eq!(tp.cpu.reg.f, expected_flags);
     }
 
     fn test_op_orr(inst: &[u8], src:Register)
@@ -3112,35 +3378,34 @@ mod test {
     fn test_op_cp<T>(inst: &[u8], set_src:T, cycle_count:u8)
         where T: Fn(&mut Cpu, &mut Ram<0x10000>, u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
         
         // euqal case
         let equal_value = 9;
-        set_src(&mut cpu, &mut ram, equal_value);
-        let self_reference = cpu.reg.a != 0;
-        cpu.reg.a = equal_value;
+        set_src(&mut tp.cpu, &mut tp.ram, equal_value);
+        let self_reference = tp.cpu.reg.a != 0;
+        tp.cpu.reg.a = equal_value;
         let expected_flags = Regs::ZERO_FLAG | Regs::SUB_FLAG;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, cycle_count);
-        assert_eq!(cpu.reg.pc, inst.len() as u16);
-        assert_eq!(cpu.reg.a, equal_value);
-        assert_eq!(cpu.reg.f, expected_flags);
+        assert_eq!(tp.cpu.reg.pc, inst.len() as u16);
+        assert_eq!(tp.cpu.reg.a, equal_value);
+        assert_eq!(tp.cpu.reg.f, expected_flags);
 
         // not equal case ( not possible to test with self reference case)
         if self_reference == false{
-            cpu = Cpu::new();
-            cpu.reg.a = 9;
-            set_src(&mut cpu, &mut ram, 10);
+            tp.cpu = Cpu::new();
+            tp.cpu.reg.a = 9;
+            set_src(&mut tp.cpu, &mut tp.ram, 10);
             let expected_flags = Regs::CARRY_FLAG | Regs::HCARRY_FLAG | Regs::SUB_FLAG;
 
-            cpu.execute_instruction(&mut ram);
+            tp.execute_instruction();
 
-            assert_eq!(cpu.reg.a, 9);
-            assert_eq!(cpu.reg.f, expected_flags);
+            assert_eq!(tp.cpu.reg.a, 9);
+            assert_eq!(tp.cpu.reg.f, expected_flags);
         }
     }
 
@@ -3156,273 +3421,265 @@ mod test {
 
     fn test_op_ret(inst: &[u8], cond:JumpCondition)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
 
         // set the jump condition, and setup the stack and jump address
-        cpu.set_jump_condition(cond);
+        tp.cpu.set_jump_condition(cond);
         let stack_ptr = 0x6;
         let jump_addr = 0xCAFE;
-        cpu.reg.write16(Register::SP, stack_ptr);
-        ram.bus_write16(stack_ptr as usize, jump_addr);
+        tp.cpu.reg.write16(Register::SP, stack_ptr);
+        tp.ram.bus_write16(stack_ptr as usize, jump_addr);
 
         // Execute the code.
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         // Should take 5 cycles and jump to the address on the stack.
         assert_eq!(cycles, 5);
-        assert_eq!(cpu.reg.pc, jump_addr);
-        assert_eq!(cpu.reg.sp, stack_ptr + 2);
+        assert_eq!(tp.cpu.reg.pc, jump_addr);
+        assert_eq!(tp.cpu.reg.sp, stack_ptr + 2);
 
         // If the jump condition can be cleared, test the no branch case.
-        cpu = Cpu::new();
-        if cpu.clear_jump_condition(cond) {
+        tp.cpu = Cpu::new();
+        if tp.cpu.clear_jump_condition(cond) {
             // Set the 
-            cpu.reg.write16(Register::SP, stack_ptr);
-            ram.bus_write16(stack_ptr as usize, jump_addr);
+            tp.cpu.reg.write16(Register::SP, stack_ptr);
+            tp.ram.bus_write16(stack_ptr as usize, jump_addr);
 
-            let cycles = cpu.execute_instruction(&mut ram);
+            let cycles = tp.execute_instruction();
 
             assert_eq!(cycles, 2);
-            assert_eq!(cpu.reg.pc, 1);
-            assert_eq!(cpu.reg.sp, stack_ptr);
+            assert_eq!(tp.cpu.reg.pc, 1);
+            assert_eq!(tp.cpu.reg.sp, stack_ptr);
         }
     }
 
     fn test_op_pop(inst: &[u8], dst:Register)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, inst);
 
         // place a value into memory at the stack pointer address
         let address = 0x1234;
         let value = 0xBEEF;
-        cpu.reg.sp = address;
-        ram.bus_write16(address as usize, value);
+        tp.cpu.reg.sp = address;
+        tp.bus_write16(address as usize, value);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         // 3 cycles, 1 byte long, stack increases by 2, dst contains value from ram.
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.sp, address + 2);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.sp, address + 2);
         if dst != Register::AF{
-            assert_eq!(cpu.reg.read16(dst), value);
+            assert_eq!(tp.cpu.reg.read16(dst), value);
         }
         else {
-            assert_eq!(cpu.reg.read16(dst), value & 0xFFF0);
+            assert_eq!(tp.cpu.reg.read16(dst), value & 0xFFF0);
         }
     }
     
     fn test_op_jp(inst: &[u8], cond:JumpCondition)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
         assert_eq!(inst.len(), 3);
         
         // set the jump condition, and setup the stack and jump address
-        cpu.set_jump_condition(cond);
+        tp.cpu.set_jump_condition(cond);
         let jump_addr = LittleEndian::read_u16(&inst[1..]);
 
         // Execute the code.
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         // Should take 4 cycles and jump to the immediate address
         assert_eq!(cycles, 4);
-        assert_eq!(cpu.reg.pc, jump_addr);
+        assert_eq!(tp.cpu.reg.pc, jump_addr);
 
         // If the jump condition can be cleared, test the no branch case.
-        cpu = Cpu::new();
-        if cpu.clear_jump_condition(cond) {
-            let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu = Cpu::new();
+        if tp.cpu.clear_jump_condition(cond) {
+            let cycles = tp.execute_instruction();
 
             // Only 3 cycles if no branch is taken.
             assert_eq!(cycles, 3);
-            assert_eq!(cpu.reg.pc, 3);
+            assert_eq!(tp.cpu.reg.pc, 3);
         }
     }
 
     fn test_op_call(inst: &[u8], cond:JumpCondition)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
         assert_eq!(inst.len(), 3);
         let jump_addr = LittleEndian::read_u16(&inst[1..]);
         
         // set the jump condition, and setup the stack and jump address
-        cpu.set_jump_condition(cond);
+        tp.cpu.set_jump_condition(cond);
         let initial_sp = 5;
-        cpu.reg.sp = initial_sp;
+        tp.cpu.reg.sp = initial_sp;
 
         // Execute the code.
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         // Must take 6 cycles and jump to the immediate address.
         // The stack pointer must decrease by 2.
         // The program counter value must be on the stack.
         assert_eq!(cycles, 6);
-        assert_eq!(cpu.reg.pc, jump_addr);
-        assert_eq!(cpu.reg.sp, initial_sp - 2);
-        assert_eq!(ram.bus_read16(cpu.reg.sp as usize), 3);
+        assert_eq!(tp.cpu.reg.pc, jump_addr);
+        assert_eq!(tp.cpu.reg.sp, initial_sp - 2);
+        assert_eq!(tp.bus_read16(tp.cpu.reg.sp as usize), 3);
 
         // If the jump condition can be cleared, test the no branch case.
-        cpu = Cpu::new();
-        cpu.reg.sp = initial_sp;
-        if cpu.clear_jump_condition(cond) {
-            let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu = Cpu::new();
+        tp.cpu.reg.sp = initial_sp;
+        if tp.cpu.clear_jump_condition(cond) {
+            let cycles = tp.execute_instruction();
 
             // Only 3 cycles if no branch is taken, no jump,
             // and the stack pointer remains unchanged.
             assert_eq!(cycles, 3);
-            assert_eq!(cpu.reg.pc, 3);
-            assert_eq!(cpu.reg.sp, initial_sp);
+            assert_eq!(tp.cpu.reg.pc, 3);
+            assert_eq!(tp.cpu.reg.sp, initial_sp);
         }
     }
 
     fn test_op_push(inst: &[u8], src:Register)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, inst);
 
         // place a value into register and init stack pointer
         let address = 0x1234;
         let value = 0xBEEF;
-        cpu.reg.sp = address;
-        cpu.reg.write16(src, value);
+        tp.cpu.reg.sp = address;
+        tp.cpu.reg.write16(src, value);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         // 4 cycles, 1 byte long, stack decreases by 2, ram contains register value.
         assert_eq!(cycles, 4);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.sp, address - 2);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.sp, address - 2);
         if src != Register::AF{
-            assert_eq!(ram.bus_read16(cpu.reg.sp as usize), value);
+            assert_eq!(tp.bus_read16(tp.cpu.reg.sp as usize), value);
         } else {
-            assert_eq!(ram.bus_read16(cpu.reg.sp as usize), value & 0xFFF0);
+            assert_eq!(tp.bus_read16(tp.cpu.reg.sp as usize), value & 0xFFF0);
         }
     }
 
     fn test_op_rst(inst: &[u8], index: u8)
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, inst);
 
         // Set the stack pointer
         let initial_stack = 10;
         let expected_pc:u16 = index as u16 * 8;
-        cpu.reg.sp = initial_stack;
+        tp.cpu.reg.sp = initial_stack;
 
-        cpu.execute_instruction(&mut ram);
+        tp.execute_instruction();
 
         // Stack pointer push back 2 bytes.
         // Stack must contain program counter after instruction
         // PC must to to 8 byte indexed location in zero page.
-        assert_eq!(cpu.reg.sp, initial_stack - 2);
-        assert_eq!(ram.bus_read16(cpu.reg.sp as usize), 1);
-        assert_eq!(cpu.reg.pc, expected_pc);
+        assert_eq!(tp.cpu.reg.sp, initial_stack - 2);
+        assert_eq!(tp.bus_read16(tp.cpu.reg.sp as usize), 1);
+        assert_eq!(tp.cpu.reg.pc, expected_pc);
     }
 
     fn test_op_rlc<S, G>(inst: &[u8], set: S, get: G, cycles: u8)
         where S: Fn(&mut Cpu, &mut Ram<0x10000>, u8),
               G: Fn(&mut Cpu, &mut Ram<0x10000>)->u8
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, inst);
 
         /////// Test No Carry Flag Case ////////
 
         // load a base value into the test value source.
         let val = 0x18u8;
-        set(&mut cpu, &mut ram, val);
+        set(&mut tp.cpu, &mut tp.ram, val);
 
         // Execute the code under test.
-        let cycles_count = cpu.execute_instruction(&mut ram);
-        let result_val = get(&mut cpu, &mut ram);
+        let cycles_count = tp.execute_instruction();
+        let result_val = get(&mut tp.cpu, &mut tp.ram);
 
         assert_eq!(cycles_count, cycles);
-        assert_eq!(cpu.reg.pc, 2);
+        assert_eq!(tp.cpu.reg.pc, 2);
         assert_eq!(result_val, 0x30);
-        assert_eq!(cpu.reg.f, 0);
+        assert_eq!(tp.cpu.reg.f, 0);
 
         //////// Test Carry Flag Case ////////
 
         // Reset the CPU
-        cpu = Cpu::new();
+        tp.cpu = Cpu::new();
 
         let val = 0x81;
-        set(&mut cpu, &mut ram, val);
+        set(&mut tp.cpu, &mut tp.ram, val);
 
-        cpu.execute_instruction(&mut ram);
+        tp.execute_instruction();
 
-        let result_val = get(&mut cpu, &mut ram);
+        let result_val = get(&mut tp.cpu, &mut tp.ram);
 
         assert_eq!(result_val, 0x03);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG);
 
         //////// Test Zero Flag Case ////////
-        cpu = Cpu::new();
-        set(&mut cpu, &mut ram, 0);
+        tp.cpu = Cpu::new();
+        set(&mut tp.cpu, &mut tp.ram, 0);
 
-        cpu.execute_instruction(&mut ram);
+        tp.execute_instruction();
 
-        assert_eq!(get(&mut cpu, &mut ram), 0);
-        assert_eq!(cpu.reg.f, Regs::ZERO_FLAG);
+        assert_eq!(get(&mut tp.cpu, &mut tp.ram), 0);
+        assert_eq!(tp.cpu.reg.f, Regs::ZERO_FLAG);
     }
 
     fn test_op_rrc<S, G>(inst: &[u8], set: S, get: G, cycles: u8)
         where S: Fn(&mut Cpu, &mut Ram<0x10000>, u8),
               G: Fn(&mut Cpu, &mut Ram<0x10000>)->u8
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, inst);
 
         /////// Test No Carry Flag Case ////////
 
         // load a base value into the test value source.
         let val = 0x18u8;
-        set(&mut cpu, &mut ram, val);
+        set(&mut tp.cpu, &mut tp.ram, val);
 
         // Execute the code under test.
-        let cycles_count = cpu.execute_instruction(&mut ram);
-        let result_val = get(&mut cpu, &mut ram);
+        let cycles_count = tp.execute_instruction();
+        let result_val = get(&mut tp.cpu, &mut tp.ram);
 
         assert_eq!(cycles_count, cycles);
-        assert_eq!(cpu.reg.pc, 2);
+        assert_eq!(tp.cpu.reg.pc, 2);
         assert_eq!(result_val, 0b_0000_1100);
-        assert_eq!(cpu.reg.f, 0);
+        assert_eq!(tp.cpu.reg.f, 0);
 
         //////// Test Carry Flag Case ////////
 
         // Reset the CPU
-        cpu = Cpu::new();
+        tp.cpu = Cpu::new();
 
         let val = 0x71;
-        set(&mut cpu, &mut ram, val);
+        set(&mut tp.cpu, &mut tp.ram, val);
 
-        cpu.execute_instruction(&mut ram);
+        tp.execute_instruction();
 
-        let result_val = get(&mut cpu, &mut ram);
+        let result_val = get(&mut tp.cpu, &mut tp.ram);
 
         assert_eq!(result_val, 0b_1011_1000);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG);
 
         //////// Test Zero Flag Case ////////
-        cpu = Cpu::new();
-        set(&mut cpu, &mut ram, 0);
+        tp.cpu = Cpu::new();
+        set(&mut tp.cpu, &mut tp.ram, 0);
 
-        cpu.execute_instruction(&mut ram);
+        tp.execute_instruction();
 
-        assert_eq!(get(&mut cpu, &mut ram), 0);
-        assert_eq!(cpu.reg.f, Regs::ZERO_FLAG);
+        assert_eq!(get(&mut tp.cpu, &mut tp.ram), 0);
+        assert_eq!(tp.cpu.reg.f, Regs::ZERO_FLAG);
     }
 
     fn test_op_rl(inst: &[u8], addrMode:AddressingMode, cycles:u8)
@@ -3720,35 +3977,35 @@ mod test {
 
     fn run_daa_test_case(flags:u8, val:u8, e_flags:u8, e_val:u8) {
         let inst = [0x27];
-        let mut ram = get_ram();
-        let mut cpu = Cpu::new();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
 
-        cpu.reg.a = val;
-        cpu.reg.f = flags;
+        tp.cpu.reg.a = val;
+        tp.cpu.reg.f = flags;
 
-        cpu.execute_instruction(&mut ram);
+        tp.execute_instruction();
 
-        assert_eq!(cpu.reg.f, e_flags, 
+        assert_eq!(tp.cpu.reg.f, e_flags, 
             "Flags didn't match flags: {:#X}, e_flags: {:#X}\nval: {:#X}, e_val: {:#X}\n", 
-            cpu.reg.f, e_flags, 
-            cpu.reg.a, e_val);
-        assert_eq!(cpu.reg.a, e_val, 
+            tp.cpu.reg.f, e_flags, 
+            tp.cpu.reg.a, e_val);
+        assert_eq!(tp.cpu.reg.a, e_val, 
             "Flags didn't match flags: {:#X}, e_flags: {:#X}\nval: {:#X}, e_val: {:#X}\n", 
-            cpu.reg.f, e_flags, 
-            cpu.reg.a, e_val);
+            tp.cpu.reg.f, e_flags, 
+            tp.cpu.reg.a, e_val);
     }
 
     #[test]
     fn cpu_0x00()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        // let mut cpu = Cpu::new();
+        // let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
         let data = [0 as u8];
-        load_into_ram(&mut ram, &data);
-        assert_eq!(cpu.execute_instruction(&mut ram), 1);
-        assert_eq!(cpu.reg.pc, 1);
+        load_into_ram(&mut tp.ram, &data);
+        assert_eq!(tp.execute_instruction(), 1);
+        assert_eq!(tp.cpu.reg.pc, 1);
     }
 
     #[test]
@@ -3796,42 +4053,40 @@ mod test {
     #[test]
     fn cpu_0x07()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
         
         let data = [0x07];
-        load_into_ram(&mut ram, &data);
-        cpu.reg.a = 0xAA;
-        let cycles = cpu.execute_instruction(&mut ram);
+        load_into_ram(&mut tp.ram, &data);
+        tp.cpu.reg.a = 0xAA;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.a, 0x55);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.a, 0x55);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG);
 
-        cpu.reg.a = 0x55;
-        cpu.reg.pc = 0;
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.a, 0xAA);
-        assert_eq!(cpu.reg.f, 0);
+        tp.cpu.reg.a = 0x55;
+        tp.cpu.reg.pc = 0;
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.a, 0xAA);
+        assert_eq!(tp.cpu.reg.f, 0);
     }
 
     #[test]
     fn cpu_0x08()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
         // Save SP to immediate address 0x1000
         let data = [0x08, 0x00, 0x10];
-        load_into_ram(&mut ram, &data);
-        cpu.reg.sp = 0x0102;
+        load_into_ram(&mut tp.ram, &data);
+        tp.cpu.reg.sp = 0x0102;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 5);
-        assert_eq!(cpu.reg.pc, 3);
-        assert_eq!(ram.bus_read16(0x1000), cpu.reg.sp);
+        assert_eq!(tp.cpu.reg.pc, 3);
+        assert_eq!(tp.ram.bus_read16(0x1000), tp.cpu.reg.sp);
     }
 
     #[test]
@@ -3856,89 +4111,85 @@ mod test {
 
     #[test]
     fn cpu_0x0C() {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
         let data = [0x0C];
-        load_into_ram(&mut ram, &data);
-        cpu.reg.c = 0xFF;
-        let cycles = cpu.execute_instruction(&mut ram);
+        load_into_ram(&mut tp.ram, &data);
+        tp.cpu.reg.c = 0xFF;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.b, 0x00);
-        assert_eq!(cpu.reg.f, Regs::ZERO_FLAG | Regs::HCARRY_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.b, 0x00);
+        assert_eq!(tp.cpu.reg.f, Regs::ZERO_FLAG | Regs::HCARRY_FLAG);
 
-        cpu.reg.c = 0x0F;
-        cpu.reg.f = Regs::CARRY_FLAG; // instruction must not modify carry flag.
-        cpu.reg.pc = 0;
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.c, 0x10);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
+        tp.cpu.reg.c = 0x0F;
+        tp.cpu.reg.f = Regs::CARRY_FLAG; // instruction must not modify carry flag.
+        tp.cpu.reg.pc = 0;
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.c, 0x10);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
     }
 
     #[test]
     fn cpu_0x0D() {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
         let data = [0x0D];
-        load_into_ram(&mut ram, &data);
+        load_into_ram(&mut tp.ram, &data);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.c, 0xFF);
-        assert_eq!(cpu.reg.f, Regs::HCARRY_FLAG | Regs::SUB_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.c, 0xFF);
+        assert_eq!(tp.cpu.reg.f, Regs::HCARRY_FLAG | Regs::SUB_FLAG);
 
-        cpu.reg.pc = 0;
-        cpu.reg.c  = 1;
-        cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.pc = 0;
+        tp.cpu.reg.c  = 1;
+        tp.execute_instruction();
 
-        assert_eq!(cpu.reg.c, 0);
-        assert_eq!(cpu.reg.f, Regs::SUB_FLAG | Regs::ZERO_FLAG);
+        assert_eq!(tp.cpu.reg.c, 0);
+        assert_eq!(tp.cpu.reg.f, Regs::SUB_FLAG | Regs::ZERO_FLAG);
     }
 
     #[test]
     fn cpu_0x0E() {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
         let data = [0x0E, 0x23];
-        load_into_ram(&mut ram, &data);
-        let cycles = cpu.execute_instruction(&mut ram);
+        load_into_ram(&mut tp.ram, &data);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 2);
-        assert_eq!(cpu.reg.c, 0x23);
+        assert_eq!(tp.cpu.reg.pc, 2);
+        assert_eq!(tp.cpu.reg.c, 0x23);
     }
 
     #[test]
     fn cpu_0x0F() {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
         let data = [0x0F];
-        load_into_ram(&mut ram, &data);
+        load_into_ram(&mut tp.ram, &data);
 
-        cpu.reg.a = 0x55;
-        cpu.reg.f = 0xF0;
+        tp.cpu.reg.a = 0x55;
+        tp.cpu.reg.f = 0xF0;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.a, 0xAA);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.a, 0xAA);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG);
 
-        cpu.reg.pc = 0;
-        cpu.reg.a = 0xAA;
-        cpu.reg.f = 0xF0;
-        cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.pc = 0;
+        tp.cpu.reg.a = 0xAA;
+        tp.cpu.reg.f = 0xF0;
+        tp.execute_instruction();
 
-        assert_eq!(cpu.reg.f, 0);
-        assert_eq!(cpu.reg.a, 0x55);
+        assert_eq!(tp.cpu.reg.f, 0);
+        assert_eq!(tp.cpu.reg.a, 0x55);
     }
 
     #[test]
@@ -3993,62 +4244,60 @@ mod test {
     #[test]
     fn cpu_0x17()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
         let data = [0x17];
-        load_into_ram(&mut ram, &data);
+        load_into_ram(&mut tp.ram, &data);
 
         // Set A to alternating bit pattern, set carry flag.
         // Carry flag is set, so bit zero must be set after operation.
         // Entire flags register should be cleared after operation.
-        cpu.reg.a = 0b_0101_0101;
-        cpu.reg.f = Regs::ZERO_FLAG | Regs::SUB_FLAG | Regs::CARRY_FLAG | Regs::HCARRY_FLAG;
+        tp.cpu.reg.a = 0b_0101_0101;
+        tp.cpu.reg.f = Regs::ZERO_FLAG | Regs::SUB_FLAG | Regs::CARRY_FLAG | Regs::HCARRY_FLAG;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.a, 0b1010_1011);
-        assert_eq!(cpu.reg.f, 0);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.a, 0b1010_1011);
+        assert_eq!(tp.cpu.reg.f, 0);
 
         // Set A to an alternating bit pattern, clear carry flag.
         // MSB is 1 so carry flag must be set.
-        cpu.reg.a = 0b_1010_1010;
-        cpu.reg.f = 0;
-        cpu.reg.pc = 0;
+        tp.cpu.reg.a = 0b_1010_1010;
+        tp.cpu.reg.f = 0;
+        tp.cpu.reg.pc = 0;
 
-        cpu.execute_instruction(&mut ram);
+        tp.execute_instruction();
 
-        assert_eq!(cpu.reg.a, 0b0101_0100);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG);
+        assert_eq!(tp.cpu.reg.a, 0b0101_0100);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG);
     }
 
     #[test]
     fn cpu_0x18()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
         let inst_addr = 0x7E;
 
         // Jump to 127 bytes after instruction;
         let inst = [0x18, 0x7F];
-        ram.bus_write8(inst_addr, inst[0]);
-        ram.bus_write8(inst_addr + 1, inst[1]);
+        tp.ram.bus_write8(inst_addr, inst[0]);
+        tp.ram.bus_write8(inst_addr + 1, inst[1]);
 
-        cpu.reg.pc = inst_addr as u16;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.pc = inst_addr as u16;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 0x7E + 2 + 0x7F);
+        assert_eq!(tp.cpu.reg.pc, 0x7E + 2 + 0x7F);
 
         // write a -128 byte as the jump offset.
-        ram.bus_write8(inst_addr+1, 0x80);
-        cpu.reg.pc = inst_addr as u16;
+        tp.ram.bus_write8(inst_addr+1, 0x80);
+        tp.cpu.reg.pc = inst_addr as u16;
 
-        cpu.execute_instruction(&mut ram);
+        tp.execute_instruction();
 
-        assert_eq!(cpu.reg.pc, 0x7E + 2 - 128);
+        assert_eq!(tp.cpu.reg.pc, 0x7E + 2 - 128);
     }
 
     #[test]
@@ -4098,51 +4347,50 @@ mod test {
     {
         let inst = [0x1F];
 
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
-        load_into_ram(&mut ram, &inst);
-        cpu.reg.f = 0xF0;
-        cpu.reg.a = 0b1010_1010;
+        load_into_ram(&mut tp.ram, &inst);
+        tp.cpu.reg.f = 0xF0;
+        tp.cpu.reg.a = 0b1010_1010;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.a, 0b1101_0101);
-        assert_eq!(cpu.reg.f, 0);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.a, 0b1101_0101);
+        assert_eq!(tp.cpu.reg.f, 0);
 
-        cpu.reg.pc = 0;
-        cpu.reg.a = 0b0101_0101;
-        cpu.reg.f = 0;
-        cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.pc = 0;
+        tp.cpu.reg.a = 0b0101_0101;
+        tp.cpu.reg.f = 0;
+        tp.execute_instruction();
 
-        assert_eq!(cpu.reg.a, 0b0010_1010);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG);
+        assert_eq!(tp.cpu.reg.a, 0b0010_1010);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG);
     }
 
     #[test]
     fn cpu_0x20()
     {
+        let mut tp = TestPack::new();
+
         // JR NZ, 3
         let inst = [0x20, 3];
 
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
+        load_into_ram(&mut tp.ram, &inst);
 
-        cpu.reg.f = 0; // clear all flags.
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = 0; // clear all flags.
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 5); // branch was taken because zero flag was false.
+        assert_eq!(tp.cpu.reg.pc, 5); // branch was taken because zero flag was false.
 
-        cpu.reg.f = Regs::ZERO_FLAG;
-        cpu.reg.pc = 0;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = Regs::ZERO_FLAG;
+        tp.cpu.reg.pc = 0;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 2); // branch not taken because zero flag was true;
+        assert_eq!(tp.cpu.reg.pc, 2); // branch not taken because zero flag was true;
     }
 
     #[test]
@@ -4158,18 +4406,17 @@ mod test {
     {
         // Ld (HL+), A
         let inst = [0x22];
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
         
-        cpu.reg.write16(Register::HL, 0x1234);
-        cpu.reg.a = 91;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.write16(Register::HL, 0x1234);
+        tp.cpu.reg.a = 91;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read16(Register::HL), 0x1235);
-        assert_eq!(ram.bus_read8(0x1234), 91);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read16(Register::HL), 0x1235);
+        assert_eq!(tp.ram.bus_read8(0x1234), 91);
     }
 
     #[test]
@@ -4228,21 +4475,20 @@ mod test {
     {
         // Jr Z, s8
         let inst = [0x28, -2i8 as u8];
-        let mut ram = get_ram();
-        let mut cpu = Cpu::new();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
 
-        cpu.reg.f = Regs::ZERO_FLAG; // Branch is taken
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = Regs::ZERO_FLAG; // Branch is taken
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 0); // branch taken, jump back 2 yeilds zero.
+        assert_eq!(tp.cpu.reg.pc, 0); // branch taken, jump back 2 yeilds zero.
 
-        cpu.reg.f = 0; // Branch is not taken
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = 0; // Branch is not taken
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 2); // branch was not taken, no jump.
+        assert_eq!(tp.cpu.reg.pc, 2); // branch was not taken, no jump.
     }
 
     #[test]
@@ -4256,18 +4502,17 @@ mod test {
     {
         // Ld A, (HL+)
         let inst = [0x2A];
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
         
-        cpu.reg.write16(Register::HL, 0x1234);
-        ram.bus_write8(0x1234, 91);
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.write16(Register::HL, 0x1234);
+        tp.bus_write8(0x1234, 91);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read16(Register::HL), 0x1235);
-        assert_eq!(cpu.reg.a, 91);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read16(Register::HL), 0x1235);
+        assert_eq!(tp.cpu.reg.a, 91);
     }
 
     #[test]
@@ -4303,16 +4548,15 @@ mod test {
     {
         // Cpl
         let inst = [0x2F];
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &inst);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &inst);
 
-        cpu.reg.a = 0x55;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.a = 0x55;
+        let cycles = tp.execute_instruction();
 
-        assert_eq!(cpu.reg.a, 0xAA);
-        assert_eq!(cpu.reg.f, Regs::SUB_FLAG | Regs::HCARRY_FLAG);
-        assert_eq!(cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.a, 0xAA);
+        assert_eq!(tp.cpu.reg.f, Regs::SUB_FLAG | Regs::HCARRY_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
         assert_eq!(cycles, 1);
     }
 
@@ -4320,21 +4564,20 @@ mod test {
     fn cpu_0x30()
     {
         // Jr NC, s8
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0x30, -1i8 as u8]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0x30, -1i8 as u8]);
 
         // All flags cleared, branch is taken.
-        cpu.reg.f = 0;
-        let cycles = cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.pc, 1);
+        tp.cpu.reg.f = 0;
+        let cycles = tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.pc, 1);
         assert_eq!(cycles, 3);
 
         // Carry flag set, branch is not taken.
-        cpu = Cpu::new();
-        cpu.reg.f = Regs::CARRY_FLAG;
-        let cycles = cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.pc, 2);
+        tp.cpu = Cpu::new();
+        tp.cpu.reg.f = Regs::CARRY_FLAG;
+        let cycles = tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.pc, 2);
         assert_eq!(cycles, 2);
     }
 
@@ -4349,18 +4592,17 @@ mod test {
     fn cpu_0x32()
     {
         // LD (HL-), A
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0x32]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0x32]);
         
-        cpu.reg.write16(Register::HL, 0x1234);
-        cpu.reg.a = 91;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.write16(Register::HL, 0x1234);
+        tp.cpu.reg.a = 91;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read16(Register::HL), 0x1233);
-        assert_eq!(ram.bus_read8(0x1234), 91);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read16(Register::HL), 0x1233);
+        assert_eq!(tp.bus_read8(0x1234), 91);
     }
 
     #[test]
@@ -4374,116 +4616,111 @@ mod test {
     fn cpu_0x34()
     {
         // Inc (HL)
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0x34]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0x34]);
 
         let address = 0x1000;
-        ram.bus_write16(address, 0xFF);
-        cpu.reg.f = 0xF0;
-        cpu.reg.write16(Register::HL, address as u16);
+        tp.bus_write16(address, 0xFF);
+        tp.cpu.reg.f = 0xF0;
+        tp.cpu.reg.write16(Register::HL, address as u16);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(ram.bus_read8(address), 0);
-        assert_eq!(cpu.reg.f, Regs::HCARRY_FLAG | Regs::CARRY_FLAG | Regs::ZERO_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.bus_read8(address), 0);
+        assert_eq!(tp.cpu.reg.f, Regs::HCARRY_FLAG | Regs::CARRY_FLAG | Regs::ZERO_FLAG);
 
-        cpu.reg.pc = 0;
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG); // carry still unchanged from before.
-        assert_eq!(ram.bus_read8(address), 0x01);
+        tp.cpu.reg.pc = 0;
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG); // carry still unchanged from before.
+        assert_eq!(tp.bus_read8(address), 0x01);
 
-        cpu.reg.pc = 0;
-        cpu.reg.f = 0;
-        ram.bus_write8(address, 0x0F);
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.f, Regs::HCARRY_FLAG); // Half carry set
-        assert_eq!(ram.bus_read8(address), 0x10);
+        tp.cpu.reg.pc = 0;
+        tp.cpu.reg.f = 0;
+        tp.bus_write8(address, 0x0F);
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.f, Regs::HCARRY_FLAG); // Half carry set
+        assert_eq!(tp.bus_read8(address), 0x10);
     }
 
     #[test]
     fn cpu_0x35()
     {
         // Dec (HL)
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0x35]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0x35]);
 
         let address = 0x1001;
-        ram.bus_write16(address, 0);
-        cpu.reg.f = Regs::CARRY_FLAG;
-        cpu.reg.write16(Register::HL, address as u16);
+        tp.bus_write16(address, 0);
+        tp.cpu.reg.f = Regs::CARRY_FLAG;
+        tp.cpu.reg.write16(Register::HL, address as u16);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(ram.bus_read8(address), 0xFF);
-        assert_eq!(cpu.reg.f, Regs::HCARRY_FLAG | Regs::CARRY_FLAG | Regs::SUB_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.bus_read8(address), 0xFF);
+        assert_eq!(tp.cpu.reg.f, Regs::HCARRY_FLAG | Regs::CARRY_FLAG | Regs::SUB_FLAG);
 
-        cpu.reg.pc = 0;
-        cpu.reg.f = 0;
-        ram.bus_write8(address, 0x01);
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.f, Regs::SUB_FLAG | Regs::ZERO_FLAG);
-        assert_eq!(ram.bus_read8(address), 0x00);
+        tp.cpu.reg.pc = 0;
+        tp.cpu.reg.f = 0;
+        tp.bus_write8(address, 0x01);
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.f, Regs::SUB_FLAG | Regs::ZERO_FLAG);
+        assert_eq!(tp.bus_read8(address), 0x00);
     }
 
     #[test]
     fn cpu_0x36()
     {
         // LD (HL), d8
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
         let value = 99u8;
         let address = 0xFF;
-        load_into_ram(&mut ram, &[0x36, value]);
+        load_into_ram(&mut tp.ram, &[0x36, value]);
 
-        cpu.reg.write16(Register::HL, address);
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.write16(Register::HL, address);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 2);
-        assert_eq!(ram.bus_read8(address as usize), value);
+        assert_eq!(tp.cpu.reg.pc, 2);
+        assert_eq!(tp.bus_read8(address as usize), value);
     }
 
     #[test]
     fn cpu_0x37()
     {
         // SCF
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0x37]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0x37]);
         
-        cpu.reg.f = Regs::HCARRY_FLAG | Regs::ZERO_FLAG | Regs::SUB_FLAG;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = Regs::HCARRY_FLAG | Regs::ZERO_FLAG | Regs::SUB_FLAG;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG | Regs::ZERO_FLAG);
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG | Regs::ZERO_FLAG);
     }
 
     #[test]
     fn cpu_0x38()
     {
         // Jr C, i8
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0x38, 4]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0x38, 4]);
 
         // Branch was not taken
-        cpu.reg.f = 0;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = 0;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 2);
+        assert_eq!(tp.cpu.reg.pc, 2);
 
         // Branch was taken
-        cpu.reg.f = Regs::CARRY_FLAG;
-        cpu.reg.pc = 0;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = Regs::CARRY_FLAG;
+        tp.cpu.reg.pc = 0;
+        let cycles = tp.execute_instruction();
         
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 6);
+        assert_eq!(tp.cpu.reg.pc, 6);
     }
 
     #[test]
@@ -4497,20 +4734,19 @@ mod test {
     fn cpu_0x3A()
     {
         // LD A (HL-)
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0x3A]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0x3A]);
         
         let address = 0xFF;
         let value = 0x91;
-        cpu.reg.write16(Register::HL, address);
-        ram.bus_write8(address as usize, value);
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.write16(Register::HL, address);
+        tp.bus_write8(address as usize, value);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.read16(Register::HL), address - 1);
-        assert_eq!(cpu.reg.a, value);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.read16(Register::HL), address - 1);
+        assert_eq!(tp.cpu.reg.a, value);
     }
 
     #[test]
@@ -4543,20 +4779,19 @@ mod test {
     #[test]
     fn cpu_0x3F()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0x3F]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0x3F]);
 
-        cpu.reg.f = 0xFF;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = 0xFF;
+        let cycles = tp.execute_instruction();
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.f, Regs::ZERO_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.f, Regs::ZERO_FLAG);
 
-        cpu.reg.pc = 0;
-        cpu.reg.f = 0x00;
-        cpu.execute_instruction(&mut ram);
-        assert_eq!(cpu.reg.f, Regs::CARRY_FLAG);
+        tp.cpu.reg.pc = 0;
+        tp.cpu.reg.f = 0x00;
+        tp.execute_instruction();
+        assert_eq!(tp.cpu.reg.f, Regs::CARRY_FLAG);
     }
 
     #[test]
@@ -4983,37 +5218,36 @@ mod test {
     #[test]
     fn cpu_0x86()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
 
         // Load the instruction into ram
-        load_into_ram(&mut ram, &[0x86]);
+        load_into_ram(&mut tp.ram, &[0x86]);
 
         // Setup ram with a test value;
         let address = 0x1000;
         let value = 1;
         let expected = 0;
-        cpu.reg.a = 0xFF;
-        cpu.reg.f = 0xFF;
-        cpu.reg.write16(Register::HL, address as u16);
-        ram.bus_write8(address, value);
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.a = 0xFF;
+        tp.cpu.reg.f = 0xFF;
+        tp.cpu.reg.write16(Register::HL, address as u16);
+        tp.bus_write8(address, value);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.a, expected);
-        assert_eq!(cpu.reg.f, Regs::ZERO_FLAG | Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.a, expected);
+        assert_eq!(tp.cpu.reg.f, Regs::ZERO_FLAG | Regs::CARRY_FLAG | Regs::HCARRY_FLAG);
 
         // Add values that will cause a half carry.
         let value = 0x9;
-        cpu = Cpu::new();
-        cpu.reg.a = 0x7;
-        cpu.reg.write16(Register::HL, address as u16);
-        ram.bus_write8(address, value);
-        cpu.execute_instruction(&mut ram);
+        tp.cpu = Cpu::new();
+        tp.cpu.reg.a = 0x7;
+        tp.cpu.reg.write16(Register::HL, address as u16);
+        tp.bus_write8(address, value);
+        tp.execute_instruction();
 
-        assert_eq!(cpu.reg.a, 0x10);
-        assert_eq!(cpu.reg.f, Regs::HCARRY_FLAG);
+        assert_eq!(tp.cpu.reg.a, 0x10);
+        assert_eq!(tp.cpu.reg.f, Regs::HCARRY_FLAG);
     }
 
     #[test]
@@ -5109,25 +5343,24 @@ mod test {
     #[test]
     fn cpu_0x96()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0x96]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0x96]);
         
         let address = 0x2398;
         let value = 18;
         let expected = 255;
         let expected_flags = Regs::CARRY_FLAG | Regs::HCARRY_FLAG | Regs::SUB_FLAG;
 
-        ram.bus_write16(address, value);
-        cpu.reg.write16(Register::HL, address as u16);
-        cpu.reg.a = 17;
+        tp.bus_write16(address, value);
+        tp.cpu.reg.write16(Register::HL, address as u16);
+        tp.cpu.reg.a = 17;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.a, expected);
-        assert_eq!(cpu.reg.f, expected_flags);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.a, expected);
+        assert_eq!(tp.cpu.reg.f, expected_flags);
     }
 
     #[test]
@@ -5526,23 +5759,22 @@ mod test {
     #[test]
     fn cpu_0xD9()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xD9]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xD9]);
 
         // Write a return address to the tip of the stack pointer
         let ret_addr = 0x123;
         let stack_ptr:u16 = 0x200;
-        ram.bus_write16(stack_ptr as usize, ret_addr);
-        cpu.reg.sp = stack_ptr;
-        cpu.isr_en = false;
+        tp.bus_write16(stack_ptr as usize, ret_addr);
+        tp.cpu.reg.sp = stack_ptr;
+        tp.cpu.isr_en = false;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 4);
-        assert_eq!(cpu.reg.pc, ret_addr);
-        assert_eq!(cpu.reg.sp, stack_ptr + 2);
-        assert_eq!(cpu.isr_en, true);
+        assert_eq!(tp.cpu.reg.pc, ret_addr);
+        assert_eq!(tp.cpu.reg.sp, stack_ptr + 2);
+        assert_eq!(tp.cpu.isr_en, true);
     }
 
     #[test]
@@ -5584,19 +5816,18 @@ mod test {
     #[test]
     fn cpu_0xE0()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
         let address = 0x22;
-        load_into_ram(&mut ram, &[0xE0, address]);
+        load_into_ram(&mut tp.ram, &[0xE0, address]);
 
         let value = 3;
-        cpu.reg.a = value;
+        tp.cpu.reg.a = value;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 2);
-        assert_eq!(value, ram.bus_read8(address as usize + 0xFF00));
+        assert_eq!(tp.cpu.reg.pc, 2);
+        assert_eq!(value, tp.bus_read8(address as usize + 0xFF00));
     }
 
     #[test]
@@ -5608,21 +5839,20 @@ mod test {
     #[test]
     fn cpu_0xE2()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xE2]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xE2]);
 
         let offset = 0xFF;
         let value = 0xA5;
 
-        cpu.reg.c = offset as u8;
-        cpu.reg.a = value;
+        tp.cpu.reg.c = offset as u8;
+        tp.cpu.reg.a = value;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(ram.bus_read8(0xff00usize + offset as usize), value);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.bus_read8(0xff00usize + offset as usize), value);
     }
 
     #[test]
@@ -5659,60 +5889,57 @@ mod test {
     #[test]
     fn cpu_0xE8()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
+        let mut tp = TestPack::new();
         // Subtract 1 from SP
-        load_into_ram(&mut ram, &[0xE8, 0x80]);
+        load_into_ram(&mut tp.ram, &[0xE8, 0x80]);
         
-        cpu.reg.f = 0xF0;
-        cpu.reg.sp = 0x1234;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.f = 0xF0;
+        tp.cpu.reg.sp = 0x1234;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 4);
-        assert_eq!(cpu.reg.pc, 2);
-        assert_eq!(cpu.reg.sp, 0x1234 - 128);
-        assert_eq!(cpu.reg.f, Regs::HCARRY_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 2);
+        assert_eq!(tp.cpu.reg.sp, 0x1234 - 128);
+        assert_eq!(tp.cpu.reg.f, Regs::HCARRY_FLAG);
 
-        load_into_ram(&mut ram, &[0xE8, 0x7F]);
-        cpu = Cpu::new();
-        cpu.reg.write16(Register::SP, 0x1234);
-        cpu.execute_instruction(&mut ram);
+        load_into_ram(&mut tp.ram, &[0xE8, 0x7F]);
+        tp.cpu = Cpu::new();
+        tp.cpu.reg.write16(Register::SP, 0x1234);
+        tp.execute_instruction();
 
-        assert_eq!(cpu.reg.sp, 0x1234 + 127);
-        assert_eq!(cpu.reg.f, Regs::HCARRY_FLAG);
+        assert_eq!(tp.cpu.reg.sp, 0x1234 + 127);
+        assert_eq!(tp.cpu.reg.f, Regs::HCARRY_FLAG);
     }
 
     #[test]
     fn cpu_0xE9()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xE9]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xE9]);
 
         let address = 0x3265;
-        cpu.reg.write16(Register::HL, address);
+        tp.cpu.reg.write16(Register::HL, address);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, address);
+        assert_eq!(tp.cpu.reg.pc, address);
     }
 
     #[test]
     fn cpu_0xEA()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xEA, 0x34, 0x12]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xEA, 0x34, 0x12]);
 
         let value = 0x87;
-        cpu.reg.a = value;
+        tp.cpu.reg.a = value;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 4);
-        assert_eq!(cpu.reg.pc, 3);
-        assert_eq!(ram.bus_read8(0x1234), value);
+        assert_eq!(tp.cpu.reg.pc, 3);
+        assert_eq!(tp.bus_read8(0x1234), value);
     }
 
     #[test]
@@ -5749,18 +5976,17 @@ mod test {
     fn cpu_0xF0()
     {
         // Ld A, (a8) // Zero page load.
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xF0, 0x35]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xF0, 0x35]);
         let address = 0xFF35u16;
         let value = 93;
-        ram.bus_write8(address as usize, value);
+        tp.bus_write8(address as usize, value);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
         
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 2);
-        assert_eq!(cpu.reg.a, value);
+        assert_eq!(tp.cpu.reg.pc, 2);
+        assert_eq!(tp.cpu.reg.a, value);
     }
 
     #[test]
@@ -5773,34 +5999,32 @@ mod test {
     fn cpu_0xF2()
     {
         // Ld A, (c) // Zero page load.
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xF2]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xF2]);
         let address = 0xFF35u16;
         let value = 93;
-        ram.bus_write8(address as usize, value);
-        cpu.reg.c = 0x35;
+        tp.bus_write8(address as usize, value);
+        tp.cpu.reg.c = 0x35;
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
         
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.a, value);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.a, value);
     }
 
     #[test]
     fn cpu_0xF3()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xF3]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xF3]);
 
-        cpu.isr_en = true;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.isr_en = true;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.isr_en, false);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.isr_en, false);
     }
 
     #[test]
@@ -5830,77 +6054,73 @@ mod test {
     #[test]
     fn cpu_0xF8()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xF8, 0x80]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xF8, 0x80]);
 
-        cpu.reg.sp = 0x100;
-        cpu.reg.f = 0xFF;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.reg.sp = 0x100;
+        tp.cpu.reg.f = 0xFF;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 3);
-        assert_eq!(cpu.reg.pc, 2);
-        assert_eq!(cpu.reg.read16(Register::HL), 0x100 - 128);
-        assert_eq!(cpu.reg.f, Regs::HCARRY_FLAG);
+        assert_eq!(tp.cpu.reg.pc, 2);
+        assert_eq!(tp.cpu.reg.read16(Register::HL), 0x100 - 128);
+        assert_eq!(tp.cpu.reg.f, Regs::HCARRY_FLAG);
 
-        cpu = Cpu::new();
-        load_into_ram(&mut ram, &[0xF8, 0x7F]);
-        cpu.reg.sp = 0x100;
+        tp.cpu = Cpu::new();
+        load_into_ram(&mut tp.ram, &[0xF8, 0x7F]);
+        tp.cpu.reg.sp = 0x100;
 
-        cpu.execute_instruction(&mut ram);
+        tp.execute_instruction();
 
-        assert_eq!(cpu.reg.read16(Register::HL),  0x100 + 0x7F);
-        assert_eq!(cpu.reg.f, 0);
+        assert_eq!(tp.cpu.reg.read16(Register::HL),  0x100 + 0x7F);
+        assert_eq!(tp.cpu.reg.f, 0);
     }
 
     #[test]
     fn cpu_0xF9()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xF9]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xF9]);
 
         let value = 0x5432;
-        cpu.reg.write16(Register::HL, value);
+        tp.cpu.reg.write16(Register::HL, value);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 2);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.reg.sp, value);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.sp, value);
     }
 
     #[test]
     fn cpu_0xFA()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xFA, 0x01, 0x02]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xFA, 0x01, 0x02]);
         let address = 0x0201 as usize;
 
         let value = 23;
-        ram.bus_write8(address, value);
+        tp.bus_write8(address, value);
 
-        let cycles = cpu.execute_instruction(&mut ram);
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 4);
-        assert_eq!(cpu.reg.pc, 3);
-        assert_eq!(cpu.reg.a, value);
+        assert_eq!(tp.cpu.reg.pc, 3);
+        assert_eq!(tp.cpu.reg.a, value);
     }
 
     #[test]
     fn cpu_0xFB()
     {
-        let mut cpu = Cpu::new();
-        let mut ram = get_ram();
-        load_into_ram(&mut ram, &[0xFB]);
+        let mut tp = TestPack::new();
+        load_into_ram(&mut tp.ram, &[0xFB]);
 
-        cpu.isr_en = false;
-        let cycles = cpu.execute_instruction(&mut ram);
+        tp.cpu.isr_en = false;
+        let cycles = tp.execute_instruction();
 
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
-        assert_eq!(cpu.isr_en, true);
+        assert_eq!(tp.cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.isr_en, true);
     }
 
     #[test]
@@ -6089,102 +6309,100 @@ mod test {
         }
     }
 
-    fn test_isr(is: &mut InterruptStatus, addr: u16)
+    fn test_isr(tp: &mut TestPack, addr: u16)
     {
         // Setup components
-        let mut cpu = Cpu::new();
-        cpu.isr_en = true;
+        tp.cpu.isr_en = true;
         let mut ram = get_ram();
 
-        cpu.handle_interrupts(&mut ram, is);
-        let cycles = cpu.update(&mut ram);
+        tp.handle_interrupts();
+        let cycles = tp.update();
 
-        assert_eq!(cpu.isr_en, false);
-        assert_eq!(cpu.reg.pc, addr);
+        assert_eq!(tp.cpu.isr_en, false);
+        assert_eq!(tp.cpu.reg.pc, addr);
         assert_eq!(cycles, 5);
     }
 
     #[test]
     fn cpu_isr_vblank(){
         // Request a vblank interrupt
-        let mut is = InterruptStatus::new();
-        is.isrmask = 0xFF;
-        is.request_vblank();
+        let mut tp = TestPack::new();
+        tp.is.isrmask = 0xFF;
+        tp.is.request_vblank();
 
-        test_isr(&mut is, 0x40);
+        test_isr(&mut tp, 0x40);
 
-        assert_eq!(is.is_vblank_active(), false);
+        assert_eq!(tp.is.is_vblank_active(), false);
     }
 
     #[test]
     fn cpu_isr_lcd() {
         // Request a vblank interrupt
-        let mut is = InterruptStatus::new();
-        is.isrmask = 0xFF;
-        is.request_lcdstat();
+        let mut tp = TestPack::new();
+        tp.is.isrmask = 0xFF;
+        tp.is.request_lcdstat();
 
-        test_isr(&mut is, 0x48);
+        test_isr(&mut tp, 0x48);
 
-        assert_eq!(is.is_lcdstat_active(), false);
+        assert_eq!(tp.is.is_lcdstat_active(), false);
     }
 
     #[test]
     fn cpu_isr_timer() {
         // Request a vblank interrupt
-        let mut is = InterruptStatus::new();
-        is.isrmask = 0xFF;
-        is.request_timer();
+        let mut tp = TestPack::new();
+        tp.is.isrmask = 0xFF;
+        tp.is.request_timer();
 
-        test_isr(&mut is, 0x50);
+        test_isr(&mut tp, 0x50);
 
-        assert_eq!(is.is_timer_active(), false);
+        assert_eq!(tp.is.is_timer_active(), false);
     }
 
     #[test]
     fn cpu_isr_serial() {
         // Request a vblank interrupt
-        let mut is = InterruptStatus::new();
-        is.isrmask = 0xFF;
-        is.request_serial();
+        let mut tp = TestPack::new();
+        tp.is.isrmask = 0xFF;
+        tp.is.request_serial();
 
-        test_isr(&mut is, 0x58);
+        test_isr(&mut tp, 0x58);
 
-        assert_eq!(is.is_serial_active(), false);
+        assert_eq!(tp.is.is_serial_active(), false);
     }
 
     #[test]
     fn cpu_isr_joypad() {
+        let mut tp = TestPack::new();
         // Request a vblank interrupt
-        let mut is = InterruptStatus::new();
-        is.isrmask = 0xFF;
-        is.request_joypad();
+        tp.is.isrmask = 0xFF;
+        tp.is.request_joypad();
 
-        test_isr(&mut is, 0x60);
+        test_isr(&mut tp, 0x60);
 
-        assert_eq!(is.is_joypad_active(), false);
+        assert_eq!(tp.is.is_joypad_active(), false);
     }
 
     #[test]
     fn cpu_update_noIsrIfDisabled()
     {
         // Disable interrupts on the cpu
-        let mut cpu = Cpu::new();
-        cpu.isr_en = false;
+        let mut tp = TestPack::new();
+        tp.cpu.isr_en = false;
 
         // Enable and set all the interrupts.
-        let mut is = InterruptStatus::new();
-        is.isrmask = 0xFF;
-        is.isrreq = 0xFF;
+        tp.is.isrmask = 0xFF;
+        tp.is.isrreq = 0xFF;
 
         // Ram is blank
         let mut ram = get_ram();
 
-        cpu.handle_interrupts(&mut ram, &mut is);
-        let cycles = cpu.update(&mut ram);
+        tp.handle_interrupts();
+        let cycles = tp.update();
 
         // Cpu should have executed a NOP since ram is zeroed.
         assert_eq!(cycles, 1);
-        assert_eq!(cpu.reg.pc, 1);
+        assert_eq!(tp.cpu.reg.pc, 1);
     }
 
     // #[test]
@@ -6196,16 +6414,16 @@ mod test {
     //     cpu.isr_pending = true;
     //     cpu.busy_cycles = 42;
     //     cpu.mode = CpuMode::Halted;
-    //     cpu.reg.a = 1;
-    //     cpu.reg.f = 2;
-    //     cpu.reg.b = 3;
-    //     cpu.reg.c = 4;
-    //     cpu.reg.d = 5;
-    //     cpu.reg.e = 6;
-    //     cpu.reg.h = 7;
-    //     cpu.reg.l = 8;
-    //     cpu.reg.sp = 0x090A;
-    //     cpu.reg.pc = 0x0B0C;
+    //     tp.cpu.reg.a = 1;
+    //     tp.cpu.reg.f = 2;
+    //     tp.cpu.reg.b = 3;
+    //     tp.cpu.reg.c = 4;
+    //     tp.cpu.reg.d = 5;
+    //     tp.cpu.reg.e = 6;
+    //     tp.cpu.reg.h = 7;
+    //     tp.cpu.reg.l = 8;
+    //     tp.cpu.reg.sp = 0x090A;
+    //     tp.cpu.reg.pc = 0x0B0C;
 
     //     // Serialize and deserialize the CPU
     //     let mut data = [0u8; 19];
@@ -6220,7 +6438,7 @@ mod test {
     //     }
 
     //     // Make sure the two cpu structures match.
-    //     assert_eq!(cpu.reg, de_cpu.reg);
+    //     assert_eq!(tp.cpu.reg, de_tp.cpu.reg);
     //     assert_eq!(cpu.busy_cycles, de_cpu.busy_cycles);
     //     assert_eq!(cpu.isr_en, de_cpu.isr_en);
     //     assert_eq!(cpu.isr_pending, de_cpu.isr_pending);
