@@ -2,7 +2,7 @@ use crate::cpu::{Cpu, CpuInterface, CpuMode, CpuState, Register, RegsState};
 use crate::ram::Ram;
 use crate::bus::BusRW;
 use crate::interrupt::{InterruptStatus, InterruptStatusState, InterruptStatusInterface};
-use crate::cartrige::{Cartrige};
+use crate::cartrige::Cartrige;
 use crate::ppu::{OamDma, OamDmaInterface, OamDmaState, OamWrite, OAM_DMA_REGISTER_ADDRESS, PPU};
 use crate::serial::{SerialUnit, SerialUnitState, SerialReg, SerialUnitInterface};
 use crate::timer::{TimerUnit, TimerUnitState, TimerReg, TimerUnitUpdate};
@@ -12,14 +12,13 @@ use crate::sound::Apu;
 //DEBUG! should not stay!
 // use std::io::stdout;
 // use core::io::{Write, Read};
-use core::cell::UnsafeCell;
 
 pub struct Dmg<'a>{
     pub cpu: Cpu,
     zero_page: Ram<127>,
     ram: Ram<0x2000>,
-    isr: UnsafeCell<InterruptStatus>,
-    cart: UnsafeCell<Cartrige<'a>>,
+    isr: InterruptStatus,
+    cart: Cartrige<'a>,
     pub ppu: PPU,
     stu: SerialUnit,
     tu: TimerUnit,
@@ -132,48 +131,44 @@ impl <'a> CpuState for Dmg<'a> {
 impl <'a> BusRW for Dmg<'a>
 {
     fn bus_write8(&mut self, addr:usize, value:u8) {
-        unsafe{
-            match addr {
-                0x0000..=0x7FFF => {(*self.cart.get()).bus_write8(addr, value)}
-                0x8000..=0x9FFF => {self.ppu.bus_write8(addr, value)}
-                0xA000..=0xBFFF => {(*self.cart.get()).bus_write8(addr, value)}
-                0xC000..=0xDFFF => {self.ram.bus_write8(addr, value)}
-                0xFE00..=0xFE9F => {self.ppu.bus_write8(addr, value)}
-                0xFF00..=0xFF00 => {self.gamepad.bus_write8(addr, value)}
-                //bus.add_item(BusItem::new(0xFF01, 0xFF02, stu.clone()));
-                0xFF04..=0xFF07 => {self.tu.bus_write8(addr, value)}
-                0xFF0F..=0xFF0F => {(*self.isr.get()).bus_write8(addr, value)}
-                0xFF10..=0xFF3F => {self.apu.bus_write8(addr, value)}
-                0xFF40..=0xFF45 => {self.ppu.bus_write8(addr, value)}
-                OAM_DMA_REGISTER_ADDRESS => {self.dma_start(value)}
-                0xFF47..=0xFF4B => {self.ppu.bus_write8(addr, value)}
-                0xFF80..=0xFFFE => {self.zero_page.bus_write8(addr, value)}
-                0xFFFF..=0xFFFF => {(*self.isr.get()).bus_write8(addr, value)}
-                _ => {}
-            }
+        match addr {
+            0x0000..=0x7FFF => {self.cart.bus_write8(addr, value)}
+            0x8000..=0x9FFF => {self.ppu.bus_write8(addr, value)}
+            0xA000..=0xBFFF => {self.cart.bus_write8(addr, value)}
+            0xC000..=0xDFFF => {self.ram.bus_write8(addr, value)}
+            0xFE00..=0xFE9F => {self.ppu.bus_write8(addr, value)}
+            0xFF00..=0xFF00 => {self.gamepad.bus_write8(addr, value)}
+            //bus.add_item(BusItem::new(0xFF01, 0xFF02, stu.clone()));
+            0xFF04..=0xFF07 => {self.tu.bus_write8(addr, value)}
+            0xFF0F..=0xFF0F => {self.isr.bus_write8(addr, value)}
+            0xFF10..=0xFF3F => {self.apu.bus_write8(addr, value)}
+            0xFF40..=0xFF45 => {self.ppu.bus_write8(addr, value)}
+            OAM_DMA_REGISTER_ADDRESS => {self.dma_start(value)}
+            0xFF47..=0xFF4B => {self.ppu.bus_write8(addr, value)}
+            0xFF80..=0xFFFE => {self.zero_page.bus_write8(addr, value)}
+            0xFFFF..=0xFFFF => {self.isr.bus_write8(addr, value)}
+            _ => {}
         }
     }
 
     fn bus_read8(&mut self, addr:usize) -> u8 {
-        unsafe{
-            match addr {
-                0x0000..=0x7FFF => {(*self.cart.get()).bus_read8(addr)}
-                0x8000..=0x9FFF => {self.ppu.bus_read8(addr)}
-                0xA000..=0xBFFF => {(*self.cart.get()).bus_read8(addr)}
-                0xC000..=0xDFFF => {self.ram.bus_read8(addr)}
-                0xFE00..=0xFE9F => {self.ppu.bus_read8(addr)}
-                0xFF00..=0xFF00 => {self.gamepad.bus_read8(addr)}
-                //bus.add_item(BusItem::new(0xFF01, 0xFF02, stu.clone()));
-                0xFF04..=0xFF07 => {self.tu.bus_read8(addr)}
-                0xFF0F..=0xFF0F => {(*self.isr.get()).bus_read8(addr)}
-                0xFF10..=0xFF3F => {self.apu.bus_read8(addr)}
-                0xFF40..=0xFF45 => {self.ppu.bus_read8(addr)}
-                OAM_DMA_REGISTER_ADDRESS => {(self.dma.read_src()>>8) as u8}
-                0xFF47..=0xFF4B => {self.ppu.bus_read8(addr)}
-                0xFF80..=0xFFFE => {self.zero_page.bus_read8(addr)}
-                0xFFFF..=0xFFFF => {(*self.isr.get()).bus_read8(addr)}
-                _ => {0xFF}
-            }
+        match addr {
+            0x0000..=0x7FFF => {self.cart.bus_read8(addr)}
+            0x8000..=0x9FFF => {self.ppu.bus_read8(addr)}
+            0xA000..=0xBFFF => {self.cart.bus_read8(addr)}
+            0xC000..=0xDFFF => {self.ram.bus_read8(addr)}
+            0xFE00..=0xFE9F => {self.ppu.bus_read8(addr)}
+            0xFF00..=0xFF00 => {self.gamepad.bus_read8(addr)}
+            //bus.add_item(BusItem::new(0xFF01, 0xFF02, stu.clone()));
+            0xFF04..=0xFF07 => {self.tu.bus_read8(addr)}
+            0xFF0F..=0xFF0F => {self.isr.bus_read8(addr)}
+            0xFF10..=0xFF3F => {self.apu.bus_read8(addr)}
+            0xFF40..=0xFF45 => {self.ppu.bus_read8(addr)}
+            OAM_DMA_REGISTER_ADDRESS => {(self.dma.read_src()>>8) as u8}
+            0xFF47..=0xFF4B => {self.ppu.bus_read8(addr)}
+            0xFF80..=0xFFFE => {self.zero_page.bus_read8(addr)}
+            0xFFFF..=0xFFFF => {self.isr.bus_read8(addr)}
+            _ => {0xFF}
         }
     }
 }
@@ -183,18 +178,12 @@ impl <'a> InterruptStatusState for Dmg<'a>
 
     #[inline(always)]
     fn read_reg(&self, reg:crate::interrupt::IsrReg) -> u8 {
-        // TODO temporary unsafe while the system is converted over to the new trait setup.
-        unsafe{
-            (*self.isr.get()).read_reg(reg)
-        }
+        self.isr.read_reg(reg)
     }
 
     #[inline(always)]
     fn write_reg(&mut self, reg:crate::interrupt::IsrReg, value: u8) {
-        // TODO temporary unsafe while the system is converted over to the new trait setup.
-        unsafe {
-            (*self.isr.get()).write_reg(reg, value);
-        }
+        self.isr.write_reg(reg, value);
     }
 }
 
@@ -287,10 +276,6 @@ impl <'a> SerialUnitState for Dmg<'a> {
 impl <'a> Dmg<'a> {
 
     pub fn new(cart_ram: &'a mut [u8], cart_rom: &'a [u8]) -> Dmg<'a>{
-        // components that will live on the bus
-        let isr = UnsafeCell::new(InterruptStatus::new());
-        let cart = UnsafeCell::new(Cartrige::new(cart_ram, cart_rom));
-
         let mut cpu = Cpu::new();
         cpu.reg.a = 0x01;
         cpu.reg.f = 0xB0;
@@ -304,8 +289,8 @@ impl <'a> Dmg<'a> {
             cpu,
             zero_page: Ram::<127>::new(0xFF80),
             ram: Ram::<0x2000>::new(0xC000),
-            isr,
-            cart,
+            isr:InterruptStatus::new(),
+            cart:Cartrige::new(cart_ram, cart_rom),
             ppu: PPU::new(),
             stu: SerialUnit::new(),
             tu: TimerUnit::new(),
@@ -318,45 +303,39 @@ impl <'a> Dmg<'a> {
     // Attempts to load the specified rom file into the system.
     pub fn load_rom(&mut self, data: &'a [u8], ram: &'a mut[u8]) -> Result<(), u32>{
         self.cpu.reg.pc = 0x100;
-        self.cart.get_mut().load_rom(ram, data)
+        self.cart.load_rom(ram, data)
     }
 
     pub fn load_sram(&mut self, data: &[u8]){
-        self.cart.get_mut().load_ram(data);
+        self.cart.load_ram(data);
     }
 
     pub fn get_sram(&self, buffer: &mut [u8]){
-        unsafe{
-            (*self.cart.get()).get_ram(buffer);
-        }
+        self.cart.get_ram(buffer);
     }
 
     pub fn update(&mut self) {
 
-        unsafe {
-            // let cpu = &mut *self.cpu.get();
-            let isr = self.isr.get();
+        // let cpu = &mut *self.cpu.get();
+        let cycles = <Self as CpuInterface>::update(self);
+        self.handle_interrupts();
 
-            let cycles = <Self as CpuInterface>::update(self);
-            self.handle_interrupts();
-
-            self.oam_dma_update(cycles as u16 * 4);
-            self.ppu.execute_ticks(cycles as u16 * 4, &mut *isr, &self.dma);
-            <Self as SerialUnitInterface>::update(self, cycles as u32);
-            // todo commented for nostd
-            // if let Some(x) = stu.get_output() {
-            //     print!("{} ", x as char);
-            //     stdout().flush().unwrap();
-            // };
-            // Update the timer unit with cpu ticks (not machine cycles)
-            <Self as TimerUnitUpdate<Dmg<'a>>>::update(self, cycles as u16 * 4);
-            self.apu.tick(cycles as u16 * 4);
-        }
+        self.oam_dma_update(cycles as u16 * 4);
+        self.ppu.execute_ticks(cycles as u16 * 4, &mut self.isr, &self.dma);
+        <Self as SerialUnitInterface>::update(self, cycles as u32);
+        // todo commented for nostd
+        // if let Some(x) = stu.get_output() {
+        //     print!("{} ", x as char);
+        //     stdout().flush().unwrap();
+        // };
+        // Update the timer unit with cpu ticks (not machine cycles)
+        <Self as TimerUnitUpdate<Dmg<'a>>>::update(self, cycles as u16 * 4);
+        self.apu.tick(cycles as u16 * 4);
     }
 
     pub fn input(&mut self, btn:Button, pressed:bool) {
         if pressed {
-            self.isr.get_mut().request_joypad();
+            self.isr.request_joypad();
             self.gamepad.press_btn(btn);
         } else {
             self.gamepad.release_btn(btn);
