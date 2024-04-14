@@ -60,7 +60,7 @@ impl <T> TimerUnitUpdate<T> for T where
     fn update(&mut self, cpu_ticks:u16) {
         // Update div counter 
         // TODO account for stop instruction.
-        let mut div_inc_counter = self.read_reg(TimerReg::Div) as u16;
+        let mut div_inc_counter = self.read_div_inc_counter() as u16;
         div_inc_counter += cpu_ticks;
         if div_inc_counter >= TimerUnit::TICKS_PER_DIV {
             let ticks = div_inc_counter / TimerUnit::TICKS_PER_DIV;
