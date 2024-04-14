@@ -4,7 +4,7 @@ use crate::bus::BusRW;
 use crate::interrupt::{InterruptStatus, InterruptStatusState, InterruptStatusInterface};
 use crate::cartrige::Cartrige;
 use crate::ppu::{OamDma, OamDmaInterface, OamDmaState, OamWrite, OAM_DMA_REGISTER_ADDRESS, PPU};
-use crate::serial::{SerialUnit, SerialUnitState, SerialReg, SerialUnitInterface};
+use crate::serial::SerialUnit;
 use crate::timer::{TimerUnit};
 use crate::input::{Gamepad, Button};
 use crate::sound::Apu;
@@ -187,39 +187,6 @@ impl <'a> InterruptStatusState for Dmg<'a>
     }
 }
 
-impl <'a> SerialUnitState for Dmg<'a> {
-    #[inline(always)]
-    fn read_reg(&self, reg:SerialReg) -> u8 {
-        self.stu.read_reg(reg)
-    }
-
-    #[inline(always)]
-    fn write_reg(&mut self, reg:SerialReg, value:u8) {
-        self.stu.write_reg(reg, value);
-    }
-
-    #[inline(always)]
-    fn read_output(&self) -> Option<u8> {
-        self.stu.read_output()
-    }
-
-    #[inline(always)]
-    fn write_output(&mut self, value:Option<u8>) {
-        self.stu.write_output(value);
-    }
-
-    #[inline(always)]
-    fn read_cycle_count(&self) -> u32 {
-        self.stu.read_cycle_count()
-    }
-
-    #[inline(always)]
-    fn write_cycle_count(&mut self, value:u32) {
-        self.stu.write_cycle_count(value);
-    }
-}
-
-
 impl <'a> Dmg<'a> {
 
     pub fn new(cart_ram: &'a mut [u8], cart_rom: &'a [u8]) -> Dmg<'a>{
@@ -269,7 +236,7 @@ impl <'a> Dmg<'a> {
 
         self.oam_dma_update(cycles as u16 * 4);
         self.ppu.execute_ticks(cycles as u16 * 4, &mut self.isr, &self.dma);
-        <Self as SerialUnitInterface>::update(self, cycles as u32);
+        self.stu.update(cycles as u32, &mut self.isr);
         // todo commented for nostd
         // if let Some(x) = stu.get_output() {
         //     print!("{} ", x as char);
